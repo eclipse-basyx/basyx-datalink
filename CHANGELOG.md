@@ -8,6 +8,11 @@ SPDX-License-Identifier: MIT
 
 ## Unreleased
 
+* New admin API calls for the role `datalink-device`: `POST /read` reads a
+  property of a stored AID once, and `POST /dry-run` evaluates a mapping
+  configuration from the request once and gives what it would write,
+  without writing. Both reach devices through the allowlist and with the
+  credential bindings, as the plans do.
 * The admin API accepts access tokens of an OIDC issuer: set
   `admin.oidc.issuer` and `audience`, and optionally `jwksUrl` and
   `rolesClaim` (`realm_access.roles` by default). Callers need the role
