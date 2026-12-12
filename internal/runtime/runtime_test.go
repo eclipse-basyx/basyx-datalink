@@ -22,14 +22,16 @@ import (
 var quiet = slog.New(slog.NewTextHandler(io.Discard, nil))
 
 type fakeSources struct {
-	mu           sync.Mutex
-	value        float64
-	err          error
-	subscribeErr error
-	subscribes   int
-	reads        int
-	deliver      func(any, error)
-	stopped      bool
+	mu            sync.Mutex
+	value         float64
+	err           error
+	subscribeErr  error
+	subscribes    int
+	reads         int
+	deliver       func(any, error)
+	stopped       bool
+	unsubscribe   chan struct{} // if set, stopping a subscription waits for it
+	unsubscribing bool          // a stop waits for unsubscribe
 }
 
 func (f *fakeSources) Poll(src plan.Source, deliver func(any, error)) func() {
@@ -61,7 +63,14 @@ func (f *fakeSources) Subscribe(_ context.Context, _ plan.Source, deliver func(a
 		return nil, f.subscribeErr
 	}
 	f.deliver = deliver
+	wait := f.unsubscribe
 	return func() {
+		if wait != nil {
+			f.mu.Lock()
+			f.unsubscribing = true
+			f.mu.Unlock()
+			<-wait
+		}
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		f.stopped = true
@@ -92,6 +101,7 @@ type fakeSinks struct {
 	written   map[string]any
 	history   []any
 	failFor   string        // a sink whose writes fail
+	failing   string        // a sink whose writes fail later, in the writer
 	gate      chan struct{} // if set, each write waits for it
 	forgotten []string
 }
@@ -112,6 +122,15 @@ func (f *fakeSinks) Write(_ *plan.Plan, values map[string]any) error {
 		f.history = append(f.history, v)
 	}
 	return nil
+}
+
+func (f *fakeSinks) Failure(*plan.Plan) (string, time.Time, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.failing == "" {
+		return "", time.Time{}, nil
+	}
+	return f.failing, time.Now(), errors.New("401 Unauthorized")
 }
 
 func (f *fakeSinks) Forget(p *plan.Plan) {
@@ -430,5 +449,91 @@ func TestInvalidPlansDoNotRun(t *testing.T) {
 	s.Apply(context.Background(), []plan.Plan{{ID: "aimc#2", Fingerprint: "bad", Findings: []string{"broken"}}})
 	if len(s.runners) != 0 {
 		t.Fatal("an invalid plan runs")
+	}
+}
+
+// TestStatus: the status follows the plan from starting to running,
+// failing and degraded, and lists invalid plans with their findings.
+func TestStatus(t *testing.T) {
+	p := plan.Plan{
+		ID: "aimc#0", Fingerprint: "fp",
+		Script:  compile(t, `function aimc_main(s) if s.x < 0 then error("negative") end return { out = s.x } end`),
+		Sources: []plan.Source{{ID: "x"}}, Sinks: []plan.Sink{{ID: "out"}},
+	}
+	sources, sinks := &fakeSources{}, newSinks()
+	s := NewSupervisor(sources, sinks, quiet)
+	defer s.StopAll()
+	s.Apply(context.Background(), []plan.Plan{p, {ID: "aimc#1", Fingerprint: "bad", Findings: []string{"broken"}, Sinks: []plan.Sink{{ID: "y"}}}})
+	state := func(want, wantErr string) func() bool {
+		return func() bool {
+			st := s.Status()
+			return len(st) == 2 && st[0].ID == "aimc#0" && st[0].State == want && strings.Contains(st[0].Error, wantErr)
+		}
+	}
+	waitFor(t, "starting", state("starting", ""))
+	if st := s.Status(); st[1].State != "invalid" || st[1].Findings[0] != "broken" || st[1].Sinks != 1 || st[0].Sources != 1 {
+		t.Fatalf("status %+v", st)
+	}
+	waitFor(t, "subscription", sources.subscribed)
+	sources.push(1.0)
+	waitFor(t, "running", state("running", ""))
+	// A write that fails in the writer.
+	sinks.mu.Lock()
+	sinks.failing = "out"
+	sinks.mu.Unlock()
+	if st := s.Status()[0]; st.State != "failing" || st.Sink != "out" || st.Error != "401 Unauthorized" {
+		t.Fatalf("write failure: %+v", st)
+	}
+	sinks.mu.Lock()
+	sinks.failing = ""
+	sinks.mu.Unlock()
+	since := s.Status()[0].Since
+	sources.push(-1.0)
+	waitFor(t, "failing", state("failing", "negative"))
+	if !s.Status()[0].Since.After(since) {
+		t.Error("the state's time did not change")
+	}
+	sources.deliver(nil, errors.New("device gone"))
+	waitFor(t, "degraded", func() bool {
+		st := s.Status()[0]
+		return st.State == "degraded" && st.Source == "x" && st.Error == "device gone"
+	})
+}
+
+// TestStatusWhileStopping: the status is readable while plans stop, which
+// waits for their subscriptions to end, and lists them until they have.
+func TestStatusWhileStopping(t *testing.T) {
+	p := plan.Plan{ID: "aimc#0", Fingerprint: "fp", Script: compile(t, `function aimc_main(s) return { out = s.x } end`),
+		Sources: []plan.Source{{ID: "x"}}, Sinks: []plan.Sink{{ID: "out"}}}
+	sources := &fakeSources{unsubscribe: make(chan struct{})}
+	s := NewSupervisor(sources, newSinks(), quiet)
+	s.Apply(context.Background(), []plan.Plan{p})
+	waitFor(t, "subscription", sources.subscribed)
+	done := make(chan struct{})
+	go func() { s.Apply(context.Background(), nil); close(done) }()
+	waitFor(t, "stopping", func() bool {
+		sources.mu.Lock()
+		defer sources.mu.Unlock()
+		return sources.unsubscribing
+	})
+	st := make(chan []Status, 1)
+	go func() { st <- s.Status() }()
+	select {
+	case st := <-st:
+		if len(st) != 1 || st[0].ID != "aimc#0" {
+			t.Errorf("status while stopping: %+v", st)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("the status blocks while a plan stops")
+	}
+	select {
+	case <-done:
+		t.Fatal("the plan stopped before its subscription ended")
+	default:
+	}
+	close(sources.unsubscribe)
+	<-done
+	if st := s.Status(); len(st) != 0 {
+		t.Errorf("status after stopping: %+v", st)
 	}
 }
