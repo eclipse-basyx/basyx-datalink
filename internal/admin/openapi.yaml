@@ -275,7 +275,8 @@ paths:
         once as /read does, runs the transformation and gives the value
         each sink would be written, without writing it. The mapping need
         not be stored, but its sources and sinks must point to stored
-        submodels. AAS sources are read with DataLink's identity. The whole
+        submodels. AAS sources are not read, since DataLink would read them
+        with its own identity. One transformation runs at a time. The whole
         dry run has 15 seconds. Needs the role datalink-device.
       operationId: dryRun
       requestBody:
@@ -512,10 +513,13 @@ components:
           description: >-
             Each sink with the lexical value it would be written, or why the
             value does not fit its value type. A sink with neither gets no
-            value from this evaluation.
+            value from this evaluation. With a transformation, a value that
+            does not fit means that no sink would be written; then the
+            others have no value.
         error:
           type: string
-          description: Why the evaluation failed.
+          description: >-
+            Why the evaluation failed, or that nothing would be written.
     Value:
       type: object
       required: [id]

@@ -6,7 +6,8 @@
 // configurations without writing, for the admin API. The references resolve
 // against the stored submodels, so a caller reaches only devices that a
 // stored AID describes, through the same allowlist and credential bindings
-// as the plans.
+// as the plans. AAS sources are not read: DataLink would read them with its
+// own identity, not the caller's.
 package dryrun
 
 import (
@@ -33,6 +34,10 @@ var mqttWait = 10 * time.Second
 
 // maxReads is the most sources one dry run reads at once.
 const maxReads = 8
+
+// transforming lets one dry run's transformation run at a time, since the
+// sandbox does not bound Lua's memory.
+var transforming = make(chan struct{}, 1)
 
 var (
 	// ErrUnresolved is wrapped around why a reference can not be read.
@@ -95,6 +100,10 @@ func (t Tester) DryRun(ctx context.Context, mapping types.ISubmodelElement) Resu
 	var wg sync.WaitGroup
 	running := make(chan struct{}, maxReads)
 	for i, src := range p.Sources {
+		if src.Device == nil {
+			res.Sources[i] = Value{ID: src.ID, Error: "AAS sources are not read in a dry run"}
+			continue
+		}
 		wg.Go(func() {
 			running <- struct{}{}
 			defer func() { <-running }()
@@ -114,23 +123,44 @@ func (t Tester) DryRun(ctx context.Context, mapping types.ISubmodelElement) Resu
 	var writes map[string]any
 	if len(values) > 0 {
 		var err error
-		if writes, err = runtime.Evaluate(ctx, &p, values); err != nil {
+		select {
+		case transforming <- struct{}{}:
+			writes, err = runtime.Evaluate(ctx, &p, values)
+			<-transforming
+		case <-ctx.Done():
+			err = fmt.Errorf("waiting for another dry run's transformation: %w", ctx.Err())
+		}
+		if err != nil {
 			res.Error = err.Error()
 		}
 	}
+	misfit := false
 	for i, sink := range p.Sinks {
 		res.Sinks[i].ID = sink.ID
-		if v, ok := writes[sink.ID]; ok {
-			lexical, err := writer.Lexical(v, sink.ValueType)
-			res.Sinks[i].Value, res.Sinks[i].Error = lexical, message(err)
+		v, ok := writes[sink.ID]
+		if !ok {
+			continue
 		}
+		if lexical, err := writer.Lexical(v, sink.ValueType); err != nil {
+			res.Sinks[i].Error, misfit = err.Error(), true
+		} else {
+			res.Sinks[i].Value = lexical
+		}
+	}
+	// As the writer does, a transformation's results are written whole or
+	// not at all.
+	if misfit && p.Script != nil {
+		for i := range res.Sinks {
+			res.Sinks[i].Value = nil
+		}
+		res.Error = "a sink's value does not fit its value type, so nothing would be written"
 	}
 	return res
 }
 
-// read reads a source once; an MQTT source gives its next message.
+// read reads a device source once; an MQTT source gives its next message.
 func (t Tester) read(ctx context.Context, src plan.Source) (any, error) {
-	if src.Device == nil || src.Device.Binding != aid.BindingMQTT {
+	if src.Device.Binding != aid.BindingMQTT {
 		return t.Sources.Read(ctx, src)
 	}
 	// shortcut: a topic that a plan already subscribes gives the new

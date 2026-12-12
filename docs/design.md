@@ -998,7 +998,10 @@ configured OIDC issuer, with the roles in a configurable claim. Dry runs,
 reads and browsing reach devices with the bound credentials, so they need
 the `device` role, not just `viewer`. They go through the same allowlist and
 credential bindings as the plans: a dry run can not reach anything a stored
-AIMC could not.
+AIMC could not. A dry run runs the caller's Lua, whose memory the sandbox
+does not bound (see [Transformations](#transformations)), so the role is
+for those who may write AIMC submodels, and dry runs run one
+transformation at a time.
 
 The API listens on `admin.listen` (`:8081`) and serves its OpenAPI
 description at `GET /openapi.yaml`. The probes and the description need no
@@ -1083,9 +1086,11 @@ not be read are left out of the evaluation, as in a plan. The mapping
 need not be stored, so Studio can try an edit before saving it, but its
 sources and sinks must point to stored submodels: the device addresses and
 the credential bindings come from stored AIDs, so a caller with the
-`device` role reaches only what a stored AIMC could. AAS sources are read
-with DataLink's identity, so the role also reads what that identity can
-read. An MQTT source gives the next message on its topic within 10
+`device` role reaches only what a stored AIMC could. AAS sources are not
+read, since DataLink would read them with its own identity and not the
+caller's. With a transformation, a sink value that does not fit means that
+nothing would be written, as in a plan, so the other sinks get no value.
+An MQTT source gives the next message on its topic within 10
 seconds, or the retained one if no plan subscribes the topic yet. Reads
 and dry runs share the limit of 4 at once and the 15 seconds with
 browsing, and an address outside the allowlist is reported without the
@@ -1283,7 +1288,7 @@ content.
 * gopher-lua can not limit the memory a script allocates, and a library
   function that the time limit can not interrupt keeps one goroutine busy
   until it returns. Is this enough, given that only those who can write AIMC
-  submodels can supply Lua? The alternative is running Lua in a separate
+  submodels or have the admin API's `device` role can supply Lua? The alternative is running Lua in a separate
   process with memory and CPU limits, at the cost of latency per evaluation.
 * Sinks other than `Property`: which kinds are needed first?
 * AAS sources are polled. Should they follow the event source instead, which

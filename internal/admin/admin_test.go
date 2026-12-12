@@ -12,12 +12,15 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 
 	"github.com/eclipse-aascw/aas-core3.2-golang/types"
+	"github.com/gopcua/opcua/ua"
 
 	"github.com/eclipse-basyx/basyx-datalink/internal/aid"
 	"github.com/eclipse-basyx/basyx-datalink/internal/dryrun"
@@ -227,6 +230,8 @@ func TestRead(t *testing.T) {
 		{"denied", "Bearer " + token, readBody, fmt.Errorf("dial 10.1.2.3:80: %w", netguard.ErrDenied), http.StatusForbidden},
 		{"no message", "Bearer " + token, readBody, fmt.Errorf("%w within 10s", dryrun.ErrNoMessage), http.StatusGatewayTimeout},
 		{"timeout", "Bearer " + token, readBody, fmt.Errorf("read: %w", context.DeadlineExceeded), http.StatusGatewayTimeout},
+		{"Modbus timeout", "Bearer " + token, readBody, &net.OpError{Op: "read", Net: "tcp", Err: os.ErrDeadlineExceeded}, http.StatusGatewayTimeout},
+		{"OPC UA timeout", "Bearer " + token, readBody, fmt.Errorf("ns=2;s=x: %w", ua.StatusBadTimeout), http.StatusGatewayTimeout},
 		{"unreachable", "Bearer " + token, readBody, errors.New("connection refused"), http.StatusBadGateway},
 	} {
 		f.err, f.ref = c.err, nil

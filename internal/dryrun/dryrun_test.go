@@ -161,8 +161,54 @@ func TestDryRunErrors(t *testing.T) {
 	// A value that does not fit the sink's value type.
 	tester.Sources = &fakeSources{values: map[string]any{"current_l1": "abc", "current_l2": 1.0}}
 	sinks := values(tester.DryRun(context.Background(), mappings[2]).Sinks)
-	if !strings.Contains(sinks["current_l1"].Error, "does not fit") || sinks["current_l2"].Value != "1" {
+	// Without a transformation, the pairs are written apart.
+	if !strings.Contains(sinks["current_l1"].Error, "does not fit") || sinks["current_l1"].Value != nil || sinks["current_l2"].Value != "1" {
 		t.Errorf("value types: %+v", sinks)
+	}
+}
+
+func TestDryRunMisfit(t *testing.T) {
+	sources := &fakeSources{values: map[string]any{"voltage_l1": 230.0, "voltage_l2": 231.0, "voltage_l3": 229.0}}
+	tester, mappings := demo(t, sources)
+	// The average, 230, does not fit xs:byte.
+	for _, sink := range aimc.ParseMapping(1, mappings[1]).Sinks {
+		if sink.ID != "voltage_average" {
+			continue
+		}
+		target, err := aasutil.TargetOf(sink.Ref)
+		if err != nil {
+			t.Fatal(err)
+		}
+		element, _, err := target.Resolve(tester.AAS.(fakeAAS).byID[target.SubmodelID])
+		if err != nil {
+			t.Fatal(err)
+		}
+		element.(types.IProperty).SetValueType(types.DataTypeDefXSDByte)
+	}
+	res := tester.DryRun(context.Background(), mappings[1])
+	sinks := values(res.Sinks)
+	// The writer writes a transformation's results whole or not at all.
+	if !strings.Contains(res.Error, "nothing would be written") || !strings.Contains(sinks["voltage_average"].Error, "does not fit") ||
+		sinks["voltage_average"].Value != nil || sinks["voltage_imbalance"] != (Value{ID: "voltage_imbalance"}) {
+		t.Errorf("%+v", res)
+	}
+}
+
+func TestDryRunAASSource(t *testing.T) {
+	sources := &fakeSources{values: map[string]any{"power_total": 1.5, "energy_total": 2.0}}
+	tester, mappings := demo(t, sources)
+	// energy_total now reads a stored Property, which DataLink would read
+	// with its own identity.
+	m := aimc.ParseMapping(0, mappings[0])
+	m.Sources[1].Ref.SetKeys(m.Sinks[0].Ref.Keys())
+	res := tester.DryRun(context.Background(), mappings[0])
+	src, sinks := values(res.Sources), values(res.Sinks)
+	if len(res.Findings) > 0 || src["energy_total"].Error != "AAS sources are not read in a dry run" || src["energy_total"].Value != nil ||
+		sinks["power_total"].Value != "1.5" || sinks["energy_total"].Value != nil {
+		t.Errorf("%+v", res)
+	}
+	if len(sources.read) != 1 || sources.read[0].ID != "power_total" {
+		t.Errorf("read %+v", sources.read)
 	}
 }
 

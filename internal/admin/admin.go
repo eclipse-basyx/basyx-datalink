@@ -17,11 +17,13 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 
 	"github.com/eclipse-aascw/aas-core3.2-golang/jsonization"
 	"github.com/eclipse-aascw/aas-core3.2-golang/types"
+	"github.com/gopcua/opcua/ua"
 
 	"github.com/eclipse-basyx/basyx-datalink/internal/aid"
 	"github.com/eclipse-basyx/basyx-datalink/internal/dryrun"
@@ -213,7 +215,8 @@ func read(tester Tester, running chan struct{}, log *slog.Logger) http.Handler {
 		case errors.Is(err, netguard.ErrDenied):
 			// Not the error itself: it has the address the name resolved to.
 			fail(w, http.StatusForbidden, "the device's address is not on the allowlist")
-		case errors.Is(err, dryrun.ErrNoMessage), errors.Is(err, context.DeadlineExceeded):
+		case errors.Is(err, dryrun.ErrNoMessage), errors.Is(err, context.DeadlineExceeded),
+			errors.Is(err, os.ErrDeadlineExceeded), errors.Is(err, ua.StatusBadTimeout):
 			fail(w, http.StatusGatewayTimeout, err.Error())
 		default:
 			fail(w, http.StatusBadGateway, err.Error())

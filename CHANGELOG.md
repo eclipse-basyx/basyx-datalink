@@ -12,7 +12,9 @@ SPDX-License-Identifier: MIT
   property of a stored AID once, and `POST /dry-run` evaluates a mapping
   configuration from the request once and gives what it would write,
   without writing. Both reach devices through the allowlist and with the
-  credential bindings, as the plans do.
+  credential bindings, as the plans do. A dry run does not read AAS
+  sources, and since it runs the caller's Lua, give the role only to those
+  who may write AIMC submodels.
 * The admin API accepts access tokens of an OIDC issuer: set
   `admin.oidc.issuer` and `audience`, and optionally `jwksUrl` and
   `rolesClaim` (`realm_access.roles` by default). Callers need the role
