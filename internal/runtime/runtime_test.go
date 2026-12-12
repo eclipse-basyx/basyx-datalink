@@ -22,15 +22,16 @@ import (
 var quiet = slog.New(slog.NewTextHandler(io.Discard, nil))
 
 type fakeSources struct {
-	mu           sync.Mutex
-	value        float64
-	err          error
-	subscribeErr error
-	subscribes   int
-	reads        int
-	deliver      func(any, error)
-	stopped      bool
-	unsubscribe  chan struct{} // if set, stopping a subscription waits for it
+	mu            sync.Mutex
+	value         float64
+	err           error
+	subscribeErr  error
+	subscribes    int
+	reads         int
+	deliver       func(any, error)
+	stopped       bool
+	unsubscribe   chan struct{} // if set, stopping a subscription waits for it
+	unsubscribing bool          // a stop waits for unsubscribe
 }
 
 func (f *fakeSources) Poll(src plan.Source, deliver func(any, error)) func() {
@@ -65,6 +66,9 @@ func (f *fakeSources) Subscribe(_ context.Context, _ plan.Source, deliver func(a
 	wait := f.unsubscribe
 	return func() {
 		if wait != nil {
+			f.mu.Lock()
+			f.unsubscribing = true
+			f.mu.Unlock()
 			<-wait
 		}
 		f.mu.Lock()
@@ -497,7 +501,7 @@ func TestStatus(t *testing.T) {
 }
 
 // TestStatusWhileStopping: the status is readable while plans stop, which
-// waits for their subscriptions to end.
+// waits for their subscriptions to end, and lists them until they have.
 func TestStatusWhileStopping(t *testing.T) {
 	p := plan.Plan{ID: "aimc#0", Fingerprint: "fp", Script: compile(t, `function aimc_main(s) return { out = s.x } end`),
 		Sources: []plan.Source{{ID: "x"}}, Sinks: []plan.Sink{{ID: "out"}}}
@@ -507,16 +511,21 @@ func TestStatusWhileStopping(t *testing.T) {
 	waitFor(t, "subscription", sources.subscribed)
 	done := make(chan struct{})
 	go func() { s.Apply(context.Background(), nil); close(done) }()
-	waitFor(t, "status without the plan", func() bool {
-		n := make(chan int, 1)
-		go func() { n <- len(s.Status()) }()
-		select {
-		case n := <-n:
-			return n == 0
-		case <-time.After(100 * time.Millisecond):
-			return false
-		}
+	waitFor(t, "stopping", func() bool {
+		sources.mu.Lock()
+		defer sources.mu.Unlock()
+		return sources.unsubscribing
 	})
+	st := make(chan []Status, 1)
+	go func() { st <- s.Status() }()
+	select {
+	case st := <-st:
+		if len(st) != 1 || st[0].ID != "aimc#0" {
+			t.Errorf("status while stopping: %+v", st)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("the status blocks while a plan stops")
+	}
 	select {
 	case <-done:
 		t.Fatal("the plan stopped before its subscription ended")
@@ -524,4 +533,7 @@ func TestStatusWhileStopping(t *testing.T) {
 	}
 	close(sources.unsubscribe)
 	<-done
+	if st := s.Status(); len(st) != 0 {
+		t.Errorf("status after stopping: %+v", st)
+	}
 }

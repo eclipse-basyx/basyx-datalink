@@ -33,7 +33,7 @@ paths:
   /readyz:
     get:
       summary: Readiness probe
-      description: Ready once the first discovery was applied.
+      description: Ready once a discovery was applied, fully or in part.
       operationId: readyz
       security: []
       responses:
@@ -229,8 +229,10 @@ components:
           enum: [starting, running, degraded, failing, invalid]
           description: >-
             starting until the first evaluation; degraded while a source has
-            no fresh value; failing while the evaluation or a write fails;
-            invalid for a plan that does not run.
+            no fresh value; failing while the evaluation or a sink's writes
+            fail, for a refused value until a write succeeds; invalid for a
+            plan that does not run. A plan being stopped keeps its last
+            state until it has stopped.
         since:
           type: string
           format: date-time

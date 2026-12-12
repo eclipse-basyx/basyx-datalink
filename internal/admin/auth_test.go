@@ -393,3 +393,54 @@ func TestToken(t *testing.T) {
 		t.Fatal("another token was accepted")
 	}
 }
+
+// TestKeysOverHTTPS: keys do not come over http from a remote host, neither
+// by discovery nor by a redirect.
+func TestKeysOverHTTPS(t *testing.T) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/.well-known/openid-configuration":
+			_ = json.NewEncoder(w).Encode(map[string]any{"issuer": "https://" + r.Host, "jwks_uri": "http://192.0.2.1/certs"})
+		case "/certs":
+			http.Redirect(w, r, "http://192.0.2.1/certs", http.StatusFound)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	for name, k := range map[string]*keySet{
+		"discovery": {issuer: srv.URL, client: srv.Client(), log: discard},
+		"redirect":  {issuer: srv.URL, url: srv.URL + "/certs", client: srv.Client(), log: discard},
+	} {
+		if _, err := k.load(); err == nil || !strings.Contains(err.Error(), "not https") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+// TestOneFetchAtATime: callers that need a fetch while one runs wait for
+// it instead of starting their own.
+func TestOneFetchAtATime(t *testing.T) {
+	is, forger := newIssuer(t), newIssuer(t)
+	k := &keySet{issuer: is.URL, client: is.Client(), log: discard}
+	ctx := context.Background()
+	if _, err := k.VerifySignature(ctx, is.token(t, "RS256", nil)); err != nil {
+		t.Fatal(err)
+	}
+	backdate(k)
+	is.hang = make(chan struct{})
+	forged := forger.token(t, "RS256", nil)
+	var wg sync.WaitGroup
+	for range 20 {
+		wg.Go(func() { _, _ = k.VerifySignature(ctx, forged) })
+	}
+	for deadline := time.Now().Add(5 * time.Second); is.fetches.Load() < 2; time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("no fetch")
+		}
+	}
+	time.Sleep(50 * time.Millisecond) // for any further fetch to start
+	close(is.hang)
+	wg.Wait()
+	if f := is.fetches.Load(); f != 2 {
+		t.Errorf("%d fetches", f)
+	}
+}

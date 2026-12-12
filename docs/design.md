@@ -673,8 +673,9 @@ The writer:
   30 seconds that only a successful write resets, so newer values do not
   undo it,
 * retries a failed write, unless a newer value arrives, and does not retry a
-  value the server refused (400, 403, 404, 405, 409, 501), which is sent
-  again only once it changes.
+  value the server refused (400, 403, 404, 405, 409, 501) at once: it is
+  sent again once it changes, or with an evaluation 30 seconds or more
+  after the refusal, in case the server's access rules or model changed.
 
 The writer keys its state by the plan's fingerprint, not the plan ID, since
 a plan keeps running with its old ID when the mappings before it change.
@@ -839,7 +840,10 @@ Each plan has a status:
   the AAS fail) or `invalid` (the AIMC content is wrong, so the plan does
   not run), with the time it entered the state,
 * the findings of an invalid mapping,
-* the last error, with the source or sink it belongs to.
+* the last error, with the source or sink it belongs to. A sink whose value
+  the server refused stays `failing` until a write succeeds: a changed
+  value, or the same one again 30 seconds after the refusal (see
+  [Writing Values](#writing-values)).
 
 The last value of each source and sink, with timestamps, follows with the
 metrics in milestone 4.
@@ -1034,7 +1038,9 @@ single operator or development; it can not be used together with
 `GET /mappings` lists each plan on this replica, sorted by ID, with its
 state (see [Errors and Status](#errors-and-status)) and since when, the
 error and the stale source or failing sink, an invalid plan's findings,
-and the numbers of sources and sinks. `GET /mappings/{id}` gives one; the ID is base64url-encoded, with or
+and the numbers of sources and sinks. A plan that is being stopped, such
+as one replaced by a changed mapping, is listed in its last state until it
+has stopped. `GET /mappings/{id}` gives one; the ID is base64url-encoded, with or
 without padding, as AAS Part 2 encodes identifiers, since an AIMC ID may have
 slashes that proxies decode. `POST /reload` starts a full discovery and
 returns 202 without waiting for it; it does not read the configuration
@@ -1084,7 +1090,8 @@ Studio's ADR 0055 keeps live device access out of Studio.
   evaluations and their duration, Lua errors, reads and writes by endpoint
   and result, open connections, event lag.
 * Traces (milestone 4): one span per evaluation with its reads and writes.
-* `readyz` is ready once the first discovery has finished; `healthz` reports
+* `readyz` is ready once a discovery has been applied, fully or in part;
+  until then, also while discoveries fail, it is not. `healthz` reports
   the process alive.
 
 ## Packages

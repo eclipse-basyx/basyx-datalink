@@ -230,6 +230,40 @@ func testPermanent(t *testing.T, cause error) {
 	}
 }
 
+// TestRefusedValueIsRetried: the same refused value goes again after the
+// retry time, and clears the failure once the server takes it.
+func TestRefusedValueIsRetried(t *testing.T) {
+	r := &recorder{fail: 1, failWith: fmt.Errorf("patch: %w", client.ErrForbidden)}
+	w := newWriter(r)
+	w.retry = 100 * time.Millisecond
+	run(t, w)
+	_ = write(w, p, sink, 7.0)
+	waitAttempts(t, r, 1)
+	one := *p
+	one.Sinks = []plan.Sink{sink}
+	for deadline := time.Now().Add(3 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		if id, _, _ := w.Failure(&one); id == sink.ID {
+			break
+		} else if time.Now().After(deadline) {
+			t.Fatal("no failure")
+		}
+	}
+	_ = write(w, p, sink, 7.0) // not yet
+	time.Sleep(150 * time.Millisecond)
+	if r.got() != nil {
+		t.Fatalf("sent again before the retry time: %v", r.got())
+	}
+	_ = write(w, p, sink, 7.0)
+	eventually(t, r, "7")
+	for deadline := time.Now().Add(3 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		if id, _, _ := w.Failure(&one); id == "" {
+			break
+		} else if time.Now().After(deadline) {
+			t.Fatalf("still failing at %s", id)
+		}
+	}
+}
+
 func waitAttempts(t *testing.T, r *recorder, n int) {
 	t.Helper()
 	deadline := time.Now().Add(3 * time.Second)

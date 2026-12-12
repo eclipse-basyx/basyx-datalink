@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/coreos/go-oidc/v3/oidc"
+	"github.com/eclipse-basyx/basyx-datalink/internal/config"
 	"github.com/go-jose/go-jose/v4"
 )
 
@@ -196,7 +197,19 @@ func verifyWith(jws *jose.JSONWebSignature, keys []jose.JSONWebKey) ([]byte, boo
 
 // load fetches the keys, after discovery if needed.
 func (k *keySet) load() ([]jose.JSONWebKey, error) {
-	ctx, cancel := context.WithTimeout(oidc.ClientContext(context.Background(), k.client), 10*time.Second)
+	// The keys decide every role, so they come over https, also after a
+	// redirect or from discovery.
+	client := *k.client
+	client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if !config.SecureURL(req.URL.String()) {
+			return fmt.Errorf("redirected to %s, which is not https", req.URL.Redacted())
+		}
+		if len(via) >= 10 {
+			return errors.New("stopped after 10 redirects")
+		}
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(oidc.ClientContext(context.Background(), &client), 10*time.Second)
 	defer cancel()
 	url := k.url
 	if url == "" {
@@ -211,12 +224,15 @@ func (k *keySet) load() ([]jose.JSONWebKey, error) {
 			return nil, fmt.Errorf("the issuer's discovery has no jwks_uri: %v", err)
 		}
 		url = meta.JWKSURL
+		if !config.SecureURL(url) {
+			return nil, fmt.Errorf("the issuer's jwks_uri %s is not https", url)
+		}
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return nil, err
 	}
-	resp, err := k.client.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		return nil, err
 	}

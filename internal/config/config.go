@@ -331,7 +331,7 @@ func (c *Config) check() error {
 		if keys == "" {
 			keys, name = o.Issuer, "admin.oidc.issuer"
 		}
-		if u, err := url.Parse(keys); err != nil || u.Host == "" || u.User != nil || u.Scheme != "https" && !(u.Scheme == "http" && loopback(u.Hostname())) {
+		if !SecureURL(keys) {
 			problems = append(problems, name+" must be an https URL, or http on localhost")
 		}
 	}
@@ -406,6 +406,13 @@ func applyEnv(v reflect.Value, prefix string) error {
 		}
 	}
 	return nil
+}
+
+// SecureURL tells whether the URL is https, or http on localhost, with no
+// user info: the URLs the admin API's keys may come from.
+func SecureURL(raw string) bool {
+	u, err := url.Parse(raw)
+	return err == nil && u.Host != "" && u.User == nil && (u.Scheme == "https" || u.Scheme == "http" && loopback(u.Hostname()))
 }
 
 // loopback tells whether host is localhost or a loopback address.

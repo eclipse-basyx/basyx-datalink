@@ -50,6 +50,8 @@ type Writer struct {
 	failures map[key]int       // failed writes since the last success
 	held     map[key]time.Time // no write before this time, after a failure
 	failed   map[key]failure   // since the last success, for the status
+	refused  map[key]time.Time // when the server refused the last value
+	retry    time.Duration     // after which a refused value is sent again
 	wake     chan struct{}
 }
 
@@ -70,6 +72,8 @@ func New(aas aasclient.Submodels, maxPerSecond float64, log *slog.Logger) *Write
 		failures: map[key]int{},
 		held:     map[key]time.Time{},
 		failed:   map[key]failure{},
+		refused:  map[key]time.Time{},
+		retry:    30 * time.Second,
 		wake:     make(chan struct{}, 1),
 	}
 	w.patch = func(ctx context.Context, sink plan.Sink, p types.IProperty) error {
@@ -104,7 +108,10 @@ func (w *Writer) Write(p *plan.Plan, values map[string]any) error {
 	for _, it := range items {
 		k := key{p.Fingerprint, it.sink.ID}
 		_, pending := w.pending[k]
-		if last, ok := w.last[k]; ok && !pending && last == it.lexical {
+		// A refused value goes again after retry, in case the server's
+		// access rules or model changed meanwhile.
+		at, refused := w.refused[k]
+		if last, ok := w.last[k]; ok && !pending && last == it.lexical && !(refused && time.Since(at) >= w.retry) {
 			continue
 		}
 		if !pending {
@@ -129,6 +136,7 @@ func (w *Writer) Forget(p *plan.Plan) {
 			delete(w.failures, k)
 			delete(w.held, k)
 			delete(w.failed, k)
+			delete(w.refused, k)
 		}
 	}
 }
@@ -223,6 +231,7 @@ func (w *Writer) send(ctx context.Context, k key, it *item) {
 		delete(w.failures, k)
 		delete(w.held, k)
 		delete(w.failed, k)
+		delete(w.refused, k)
 		w.log.Debug("wrote value", "plan", it.planID, "sink", it.sink.ID, "value", it.lexical)
 		return
 	}
@@ -238,8 +247,10 @@ func (w *Writer) send(ctx context.Context, k key, it *item) {
 	w.held[k] = time.Now().Add(delay)
 	time.AfterFunc(delay, w.signal)
 	if permanent(err) {
-		// Retrying the same value would fail again; a new value is tried.
+		// Retrying the same value at once would fail again; a new value is
+		// tried, and the same one after retry.
 		w.last[k] = it.lexical
+		w.refused[k] = time.Now()
 		w.log.Warn("the AAS server refused a value", "plan", it.planID, "sink", it.sink.ID, "path", it.sink.Path, "error", err)
 		return
 	}

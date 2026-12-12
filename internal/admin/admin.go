@@ -62,7 +62,7 @@ func (a API) Handler() http.Handler {
 	})
 	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, _ *http.Request) {
 		if !a.Ready() {
-			reply(w, http.StatusServiceUnavailable, map[string]string{"status": "the first discovery has not finished"})
+			reply(w, http.StatusServiceUnavailable, map[string]string{"status": "no discovery has been applied yet"})
 			return
 		}
 		reply(w, http.StatusOK, map[string]string{"status": "ready"})

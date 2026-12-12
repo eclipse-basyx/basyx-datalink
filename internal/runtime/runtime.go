@@ -360,21 +360,24 @@ func (s *Supervisor) Apply(ctx context.Context, plans []plan.Plan) {
 		want[p.Fingerprint] = p
 	}
 	s.invalid = invalid
-	var stop []*Runner
+	stop := map[string]*Runner{}
 	for fp, r := range s.runners {
 		if _, ok := want[fp]; !ok {
-			stop = append(stop, r)
-			delete(s.runners, fp)
+			stop[fp] = r
 		}
 	}
 	// Stopping waits for the sources to unsubscribe, which can take
-	// seconds per device, so the status stays readable meanwhile. Plans
-	// stop before their successors start.
+	// seconds per device, so the status stays readable meanwhile, with
+	// the stopping plans in their last state. Plans stop before their
+	// successors start.
 	s.mu.Unlock()
 	for _, r := range stop {
 		r.Stop()
 	}
 	s.mu.Lock()
+	for fp := range stop {
+		delete(s.runners, fp)
+	}
 	for fp, p := range want {
 		if _, ok := s.runners[fp]; !ok {
 			s.runners[fp] = Start(ctx, p, s.sources, s.sinks, s.log)
