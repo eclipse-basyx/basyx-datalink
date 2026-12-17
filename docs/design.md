@@ -513,7 +513,7 @@ of the payload, as the AID's example does, and `iolv_bitOffset` and
 `iolv_bitLength` select bits of those bytes, read as one big-endian
 number, with bit 0 its least significant bit, as an IODD counts them.
 Without `iolv_byteLength` a field takes its type's size, else the rest of
-the payload. Bits are taken of booleans and integers of up to 8 bytes.
+the payload. Bits are taken of booleans and integers, at most 64 of them.
 `iolv_enumeratedValues` turns an integer into the text of its
 `iolv_decodedPayload`; the template has the value types of the encoded and
 decoded payload the other way round, so DataLink takes the encoded one as
@@ -525,10 +525,13 @@ takes its place in the payload from the entry of the form's
 reference is compared from the top-level property on, since the AID's own
 example names the wrong interface in it. A nested property without an
 entry, and the top-level property itself, give an invalid mapping. A sink
-must write the whole payload: a form with a byte or bit offset, also a bit
-offset of 0, or with a bit length that is not whole bytes gives an invalid
-mapping, since writing one datapoint of a larger payload would need the
-other bits, which another writer may own.
+must write the whole payload: a form with a byte offset or a bit length
+gives an invalid mapping, since writing one datapoint of a larger payload
+would need the other bits, which another writer may own; a bit field also
+counts from the end of the payload, the write from its start. An
+`iolv_byteOffset` needs an `iolv_byteLength` unless the type has a fixed
+size or is a string, since the field would else run to the end of the
+payload.
 
 ### Plans and Fingerprints
 

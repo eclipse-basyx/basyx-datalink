@@ -37,6 +37,8 @@ func TestDecodeIOLinkField(t *testing.T) {
 		{"bits of bytes", aid.IOLinkField{Kind: "uint", ByteOffset: 1, ByteLength: 1, BitOffset: 1, BitLength: 2}, []byte{0xff, 0x04}, 2.0},
 		{"open length", aid.IOLinkField{Kind: "uint", ByteLength: 3}, []byte{1, 0, 0}, 65536.0},
 		{"boolean bit", aid.IOLinkField{Kind: "boolean", BitOffset: 7, BitLength: 1}, []byte{0x80}, true},
+		{"bit of long process data", aid.IOLinkField{Kind: "boolean", BitOffset: 3, BitLength: 1}, []byte{0xff, 0, 0, 0, 0, 0, 0, 0, 0, 0x08}, true},
+		{"bits across bytes", aid.IOLinkField{Kind: "uint", BitOffset: 6, BitLength: 4}, []byte{0xff, 0x02, 0x40}, 9.0},
 		{"boolean byte", aid.IOLinkField{Kind: "boolean", Size: 0, ByteLength: 1}, []byte{0x00, 0xff}, false},
 		{"float32", aid.IOLinkField{Kind: "float32", Size: 4, ByteOffset: 4}, []byte{0, 0, 0, 0, 0x43, 0x66, 0x33, 0x33}, 230.2},
 		{"string", aid.IOLinkField{Kind: "string"}, []byte("SN-42\x00\x00"), "SN-42"},

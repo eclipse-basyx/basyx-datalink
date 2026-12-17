@@ -108,14 +108,14 @@ func decodeIOLinkField(f aid.IOLinkField, payload []byte) (any, error) {
 	switch {
 	case f.Kind == "float32" || f.Kind == "string":
 	case f.BitLength != 0:
-		if len(b) > 8 || f.BitOffset+f.BitLength > 8*len(b) {
+		if f.BitOffset+f.BitLength > 8*len(b) {
 			return nil, fmt.Errorf("bits %d to %d are not in %d bytes", f.BitOffset, f.BitOffset+f.BitLength-1, len(b))
 		}
-		var all uint64
-		for _, c := range b {
-			all = all<<8 | uint64(c)
+		// Bit i, counted from the least significant bit of the last byte.
+		for i := f.BitOffset + f.BitLength - 1; i >= f.BitOffset; i-- {
+			n = n<<1 | uint64(b[len(b)-1-i/8]>>(i%8)&1)
 		}
-		n, bits = all>>f.BitOffset&(1<<f.BitLength-1), f.BitLength
+		bits = f.BitLength
 	case len(b) > 8:
 		return nil, fmt.Errorf("%d bytes are too many for a number", len(b))
 	default:

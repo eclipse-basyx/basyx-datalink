@@ -73,8 +73,10 @@ func TestResolveIOLink(t *testing.T) {
 		{"write part", "iolink.http://m", "/iolink/v1/devices/d", map[string]string{"iolv_type": "uint8", "iolv_accessRights": "RW", "iolv_byteOffset": "1"}, true, "inside a larger payload"},
 		{"write first bit", "iolink.http://m", "/iolink/v1/devices/d", map[string]string{"iolv_type": "BooleanT", "iolv_accessRights": "W", "iolv_bitOffset": "0"}, true, "inside a larger payload"},
 		{"write bits", "iolink.http://m", "/iolink/v1/devices/d", map[string]string{"iolv_type": "UIntegerT", "iolv_accessRights": "W", "iolv_bitLength": "12"}, true, "inside a larger payload"},
-		{"write whole bytes", "iolink.http://m", "/iolink/v1/devices/d", map[string]string{"iolv_type": "UIntegerT", "iolv_accessRights": "W", "iolv_bitOffset": "0", "iolv_bitLength": "16"}, true,
+		{"write 16 bits", "iolink.http://m", "/iolink/v1/devices/d", map[string]string{"iolv_type": "UIntegerT", "iolv_accessRights": "W", "iolv_bitOffset": "0", "iolv_bitLength": "16"}, true, "inside a larger payload"},
+		{"write whole bytes", "iolink.http://m", "/iolink/v1/devices/d", map[string]string{"iolv_type": "UIntegerT", "iolv_accessRights": "W", "iolv_byteLength": "2"}, true,
 			"http://m/iolink/v1/devices/d/processdata/value"},
+		{"byte offset of open length", "iolink.http://m", "/iolink/v1/devices/d", map[string]string{"iolv_type": "BooleanT", "iolv_byteOffset": "1", "iolv_bitOffset": "3"}, false, "needs iolv_byteLength"},
 	}
 	for _, c := range cases {
 		var form []types.ISubmodelElement

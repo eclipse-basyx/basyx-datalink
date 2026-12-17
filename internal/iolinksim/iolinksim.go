@@ -26,7 +26,6 @@ type Master struct {
 	output map[string][]byte
 	params map[string][]byte // by alias and parameter path, such as d/16 or d/60/subindices/2
 	valid  bool
-	posts  int
 }
 
 var resource = regexp.MustCompile(`^/iolink/v1/devices/([^/]+)/(processdata/getdata/value|processdata/value|parameters/(.+)/value)$`)
@@ -120,7 +119,6 @@ func (m *Master) serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		store[key] = b
-		m.posts++
 		w.WriteHeader(http.StatusNoContent)
 	default:
 		fail(w, http.StatusMethodNotAllowed, 103, "Operation not supported")
@@ -180,11 +178,4 @@ func (m *Master) Parameter(alias, parameter string) []byte {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return slices.Clone(m.params[alias+"/"+parameter])
-}
-
-// Posts counts the writes the master took.
-func (m *Master) Posts() int {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return m.posts
 }
