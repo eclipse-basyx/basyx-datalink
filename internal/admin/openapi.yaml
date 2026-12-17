@@ -497,7 +497,7 @@ components:
       properties:
         binding:
           type: string
-          description: http, mqtt, modbus, opcua or snmp.
+          description: http, mqtt, modbus, opcua, snmp or iolink.
         target:
           type: string
           description: >-
