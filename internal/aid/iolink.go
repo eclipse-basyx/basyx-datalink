@@ -70,7 +70,8 @@ var iolinkTypes = map[string]IOLinkField{
 // datapoint's place in the payload from the form, or for a nested property
 // from the form's iolv_payloadMapping entry that refers to it.
 func (p *Property) resolveIOLink(form []types.ISubmodelElement, ancestors []types.ISubmodelElement, element types.ISubmodelElement, write bool) error {
-	method, access := aasutil.PropertyValue(form, "", "iolv_method"), aasutil.PropertyValue(form, "", "iolv_accessRights")
+	// An IODD writes access rights in lower case, such as rw.
+	method, access := aasutil.PropertyValue(form, "", "iolv_method"), strings.ToUpper(aasutil.PropertyValue(form, "", "iolv_accessRights"))
 	if access == "" {
 		access = "R" // AID 1.2, Table 35
 	}
@@ -243,7 +244,7 @@ func iolinkField(terms []types.ISubmodelElement) (IOLinkField, error) {
 		return f, fmt.Errorf("bits %d to %d do not fit iolv_type %s of %d bytes", f.BitOffset, f.BitOffset+f.BitLength-1, typ, width)
 	case (f.Kind == "uint" || f.Kind == "int") && f.Size == 0 && f.BitLength == 0 && (f.ByteLength == 0 || f.ByteLength > 8):
 		return f, fmt.Errorf("iolv_type %s needs iolv_bitLength, or iolv_byteLength of at most 8", typ)
-	case f.Kind == "boolean" && f.ByteLength > 8:
+	case f.Kind == "boolean" && f.BitLength == 0 && f.ByteLength > 8:
 		return f, fmt.Errorf("iolv_byteLength %d: a boolean takes at most 8 bytes", f.ByteLength)
 	}
 	for _, e := range aasutil.Children(aasutil.Child(terms, "", "iolv_enumeratedValues")) {

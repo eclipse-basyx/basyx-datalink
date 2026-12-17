@@ -49,7 +49,7 @@ func TestResolveIOLink(t *testing.T) {
 			"http://m/iolink/v1/devices/d/processdata/getdata/value?format=byteArray"},
 		{"parameter", "iolink.http://m", "iolink/v1/devices/d/parameters/16/value", map[string]string{"iolv_type": "StringT", "iolv_accessRights": "RW"}, false,
 			"http://m/iolink/v1/devices/d/parameters/16/value?format=byteArray"},
-		{"subindex write", "iolink.http://m", "/iolink/v2/devices/d/parameters/60/subindices/2", map[string]string{"iolv_type": "uint16", "iolv_accessRights": "RW"}, true,
+		{"subindex write", "iolink.http://m", "/iolink/v2/devices/d/parameters/60/subindices/2", map[string]string{"iolv_type": "uint16", "iolv_accessRights": "rw"}, true,
 			"http://m/iolink/v2/devices/d/parameters/60/subindices/2/value"},
 		{"absolute href", "iolink.http://m", "iolink.http://m/iolink/v1/devices/d", map[string]string{"iolv_type": "uint8"}, false,
 			"http://m/iolink/v1/devices/d/processdata/getdata/value?format=byteArray"},
@@ -137,6 +137,9 @@ func TestIOLinkField(t *testing.T) {
 	}
 	if _, err := iolinkField([]types.ISubmodelElement{term("iolv_type", "BooleanT"), term("iolv_byteLength", "9")}); err == nil {
 		t.Error("a boolean of 9 bytes is accepted")
+	}
+	if f, err := iolinkField([]types.ISubmodelElement{term("iolv_type", "BooleanT"), term("iolv_byteLength", "32"), term("iolv_bitOffset", "200")}); err != nil || f.BitLength != 1 {
+		t.Errorf("one bit of 32 bytes: %+v, %v", f, err)
 	}
 	if _, err := iolinkField([]types.ISubmodelElement{term("iolv_type", "float32"), enum}); err == nil {
 		t.Error("enumerated values of a float32 are accepted")
