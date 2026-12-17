@@ -532,7 +532,10 @@ entry, and the top-level property itself, give an invalid mapping. A sink
 must write the whole payload: a form with a byte offset or a bit length
 gives an invalid mapping, since writing one datapoint of a larger payload
 would need the other bits, which another writer may own; a bit field also
-counts from the end of the payload, the write from its start. An
+counts from the end of the payload, the write from its start. A boolean
+sink sets every bit of its bytes, so on a byte of eight outputs `true`
+switches all eight on; the
+[writing guide](writing-to-assets.md) says how to set one. An
 `iolv_byteOffset` needs an `iolv_byteLength` unless the type has a fixed
 size or is a string, since the field would else run to the end of the
 payload.

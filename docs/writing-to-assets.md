@@ -335,6 +335,11 @@ form must cover the whole payload: a byte offset or a bit length gives an
 invalid mapping, since the other bits of
 the payload may belong to another writer, such as the other valves of a
 valve block.
+A boolean sets every bit of its bytes: `true` is `0xff` in each byte and
+`false` is `0x00`. A boolean sink on a byte that drives eight outputs, such
+as the valves of a valve block, therefore switches all eight on or off
+together. To set one output, write the whole byte from an integer property
+(`UIntegerT`) whose value has the bits of all outputs.
 The master's answers count as for HTTP: a 2xx is written, a 4xx, such as
 400 with the API's error code 206 for a value of the wrong length, is
 refused, and 408, 429 and 5xx are failures. Setting process data or a
