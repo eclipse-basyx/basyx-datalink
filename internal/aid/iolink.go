@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -146,8 +147,16 @@ func (p *Property) resolveIOLink(form []types.ISubmodelElement, ancestors []type
 	if write && (l.ByteOffset != 0 || l.BitLength != 0) {
 		return fmt.Errorf("a datapoint inside a larger payload can not be written; the form must cover the whole payload")
 	}
-	if (l.Kind == "string" || l.Enum != nil) && p.Type != "" && p.Type != "string" {
-		return fmt.Errorf("the payload decodes to text, not to a value of type %s", p.Type)
+	// What the datapoint decodes to must be a value of the property's type.
+	gives, types := "a number", []string{"", "number", "integer"}
+	switch {
+	case l.Kind == "string" || l.Enum != nil:
+		gives, types = "text", []string{"", "string"}
+	case l.Kind == "boolean":
+		gives, types = "a boolean", []string{"", "boolean"}
+	}
+	if !slices.Contains(types, p.Type) {
+		return fmt.Errorf("the payload decodes to %s, not to a value of type %s", gives, p.Type)
 	}
 	p.IOLink = l
 	return nil
@@ -228,7 +237,9 @@ func iolinkField(terms []types.ISubmodelElement) (IOLinkField, error) {
 		return f, fmt.Errorf("iolv_bitOffset needs iolv_bitLength")
 	case f.Kind == "boolean" && bits && f.BitLength > 1:
 		return f, fmt.Errorf("iolv_bitLength %d: a boolean is one bit", f.BitLength)
-	case f.BitLength > 64 || width != 0 && f.BitOffset+f.BitLength > 8*width:
+	case f.BitLength > 64:
+		return f, fmt.Errorf("iolv_bitLength %d: DataLink reads at most 64 bits", f.BitLength)
+	case width != 0 && f.BitOffset+f.BitLength > 8*width:
 		return f, fmt.Errorf("bits %d to %d do not fit iolv_type %s of %d bytes", f.BitOffset, f.BitOffset+f.BitLength-1, typ, width)
 	case (f.Kind == "uint" || f.Kind == "int") && f.Size == 0 && f.BitLength == 0 && (f.ByteLength == 0 || f.ByteLength > 8):
 		return f, fmt.Errorf("iolv_type %s needs iolv_bitLength, or iolv_byteLength of at most 8", typ)

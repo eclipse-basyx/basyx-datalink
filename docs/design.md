@@ -518,6 +518,9 @@ the payload. Bits are taken of booleans and integers, at most 64 of them.
 `iolv_decodedPayload`; the template has the value types of the encoded and
 decoded payload the other way round, so DataLink takes the encoded one as
 a number in any notation `strconv.ParseInt` reads, such as `1` or `0x1`.
+The property's `type` must fit what the datapoint decodes to: `number` or
+`integer` for numbers, `boolean` for booleans, `string` for strings and
+enumerated values, or no type; any other gives an invalid mapping.
 
 An `iolv_type` of `complex` is read through its nested properties: each
 takes its place in the payload from the entry of the form's

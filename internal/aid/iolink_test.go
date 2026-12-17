@@ -71,6 +71,8 @@ func TestResolveIOLink(t *testing.T) {
 		{"bits beyond the type", "iolink.http://m", "/iolink/v1/devices/d", map[string]string{"iolv_type": "uint8", "iolv_bitOffset": "6", "iolv_bitLength": "4"}, false, "do not fit"},
 		{"bits beyond the length", "iolink.http://m", "/iolink/v1/devices/d", map[string]string{"iolv_type": "UIntegerT", "iolv_byteLength": "1", "iolv_bitLength": "12"}, false, "do not fit"},
 		{"boolean beyond the length", "iolink.http://m", "/iolink/v1/devices/d", map[string]string{"iolv_type": "BooleanT", "iolv_byteLength": "1", "iolv_bitOffset": "9"}, false, "do not fit"},
+		{"over 64 bits", "iolink.http://m", "/iolink/v1/devices/d", map[string]string{"iolv_type": "UIntegerT", "iolv_bitLength": "72"}, false, "at most 64 bits"},
+		{"boolean for integer", "iolink.http://m", "/iolink/v1/devices/d", map[string]string{"iolv_type": "BooleanT"}, false, "decodes to a boolean, not to a value of type integer"},
 		{"open integer", "iolink.http://m", "/iolink/v1/devices/d", map[string]string{"iolv_type": "UIntegerT"}, false, "needs iolv_bitLength"},
 		{"negative offset", "iolink.http://m", "/iolink/v1/devices/d", map[string]string{"iolv_type": "uint8", "iolv_byteOffset": "-1"}, false, "not a byte or bit count"},
 		{"write part", "iolink.http://m", "/iolink/v1/devices/d", map[string]string{"iolv_type": "uint8", "iolv_accessRights": "RW", "iolv_byteOffset": "1"}, true, "inside a larger payload"},
@@ -82,7 +84,7 @@ func TestResolveIOLink(t *testing.T) {
 		{"byte offset of open length", "iolink.http://m", "/iolink/v1/devices/d", map[string]string{"iolv_type": "BooleanT", "iolv_byteOffset": "1", "iolv_bitOffset": "3"}, false, "needs iolv_byteLength"},
 	}
 	for _, c := range cases {
-		var form []types.ISubmodelElement
+		var form []types.ISubmodelElement // with a property of type integer, string for StringT
 		for k, v := range c.terms {
 			form = append(form, term(k, v))
 		}
@@ -146,5 +148,22 @@ func TestIOLinkPayloadMapping(t *testing.T) {
 	p = &Property{Base: "iolink.http://m", Href: "/iolink/v1/devices/Motor_1", Type: "number", Keys: []string{"Voltage_L3_N"}}
 	if err := p.resolveIOLink(form, ancestors, collection("Voltage_L3_N"), false); err == nil || !strings.Contains(err.Error(), "MotorVoltage/properties/Voltage_L3_N") {
 		t.Errorf("unmapped nested property: %v", err)
+	}
+}
+
+func TestIOLinkPropertyType(t *testing.T) {
+	for _, c := range []struct {
+		iolvType, typ string
+		ok            bool
+	}{
+		{"uint8", "integer", true}, {"float32", "number", true}, {"int16", "", true},
+		{"uint8", "boolean", false}, {"uint8", "string", false},
+		{"BooleanT", "boolean", true}, {"BooleanT", "integer", false},
+		{"StringT", "string", true}, {"StringT", "number", false},
+	} {
+		p := &Property{Base: "iolink.http://m", Href: "/iolink/v1/devices/d", Type: c.typ}
+		if err := p.resolveIOLink([]types.ISubmodelElement{term("iolv_type", c.iolvType)}, nil, nil, false); (err == nil) != c.ok {
+			t.Errorf("%s as %q: %v", c.iolvType, c.typ, err)
+		}
 	}
 }
