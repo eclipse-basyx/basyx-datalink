@@ -243,6 +243,8 @@ func iolinkField(terms []types.ISubmodelElement) (IOLinkField, error) {
 		return f, fmt.Errorf("bits %d to %d do not fit iolv_type %s of %d bytes", f.BitOffset, f.BitOffset+f.BitLength-1, typ, width)
 	case (f.Kind == "uint" || f.Kind == "int") && f.Size == 0 && f.BitLength == 0 && (f.ByteLength == 0 || f.ByteLength > 8):
 		return f, fmt.Errorf("iolv_type %s needs iolv_bitLength, or iolv_byteLength of at most 8", typ)
+	case f.Kind == "boolean" && f.ByteLength > 8:
+		return f, fmt.Errorf("iolv_byteLength %d: a boolean takes at most 8 bytes", f.ByteLength)
 	}
 	for _, e := range aasutil.Children(aasutil.Child(terms, "", "iolv_enumeratedValues")) {
 		// AID 1.2, Table 39: the encoded payload is a number, the decoded one
@@ -259,6 +261,11 @@ func iolinkField(terms []types.ISubmodelElement) (IOLinkField, error) {
 		}
 		if f.Enum == nil {
 			f.Enum = map[int64]string{}
+		}
+		for m, text := range f.Enum { // a write needs one number per text
+			if text == decoded && m != n {
+				return f, fmt.Errorf("iolv_enumeratedValues: %d and %d both mean %q", m, n, decoded)
+			}
 		}
 		f.Enum[n] = decoded
 	}

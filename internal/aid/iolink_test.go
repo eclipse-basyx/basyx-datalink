@@ -123,6 +123,15 @@ func TestIOLinkField(t *testing.T) {
 	if _, err := iolinkField([]types.ISubmodelElement{term("iolv_type", "uint8"), term("iolv_bitOffset", "0")}); err == nil {
 		t.Error("iolv_bitOffset 0 without iolv_bitLength is accepted")
 	}
+	twice := collection("iolv_enumeratedValues",
+		collection("a", term("iolv_encodedPayload", "0"), term("iolv_decodedPayload", "Off")),
+		collection("b", term("iolv_encodedPayload", "2"), term("iolv_decodedPayload", "Off")))
+	if _, err := iolinkField([]types.ISubmodelElement{term("iolv_type", "uint8"), twice}); err == nil || !strings.Contains(err.Error(), "both mean") {
+		t.Errorf("one text twice: %v", err)
+	}
+	if _, err := iolinkField([]types.ISubmodelElement{term("iolv_type", "BooleanT"), term("iolv_byteLength", "9")}); err == nil {
+		t.Error("a boolean of 9 bytes is accepted")
+	}
 	if _, err := iolinkField([]types.ISubmodelElement{term("iolv_type", "float32"), enum}); err == nil {
 		t.Error("enumerated values of a float32 are accepted")
 	}
