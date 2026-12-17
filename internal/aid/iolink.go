@@ -208,6 +208,13 @@ func iolinkField(terms []types.ISubmodelElement) (IOLinkField, error) {
 		}
 		*t.to = n
 	}
+	if f.Kind == "boolean" && bits && f.BitLength == 0 {
+		f.BitLength = 1
+	}
+	width := f.ByteLength // of the selected bytes, 0 if open
+	if width == 0 {
+		width = f.Size
+	}
 	switch {
 	case f.ByteLength != 0 && f.Size != 0 && f.ByteLength != f.Size:
 		return f, fmt.Errorf("iolv_byteLength %d does not fit iolv_type %s", f.ByteLength, typ)
@@ -221,13 +228,10 @@ func iolinkField(terms []types.ISubmodelElement) (IOLinkField, error) {
 		return f, fmt.Errorf("iolv_bitOffset needs iolv_bitLength")
 	case f.Kind == "boolean" && bits && f.BitLength > 1:
 		return f, fmt.Errorf("iolv_bitLength %d: a boolean is one bit", f.BitLength)
-	case f.BitLength > 64 || f.Size != 0 && f.BitLength > 8*f.Size:
-		return f, fmt.Errorf("iolv_bitLength %d does not fit iolv_type %s", f.BitLength, typ)
+	case f.BitLength > 64 || width != 0 && f.BitOffset+f.BitLength > 8*width:
+		return f, fmt.Errorf("bits %d to %d do not fit iolv_type %s of %d bytes", f.BitOffset, f.BitOffset+f.BitLength-1, typ, width)
 	case (f.Kind == "uint" || f.Kind == "int") && f.Size == 0 && f.BitLength == 0 && (f.ByteLength == 0 || f.ByteLength > 8):
 		return f, fmt.Errorf("iolv_type %s needs iolv_bitLength, or iolv_byteLength of at most 8", typ)
-	}
-	if f.Kind == "boolean" && bits {
-		f.BitLength = 1
 	}
 	for _, e := range aasutil.Children(aasutil.Child(terms, "", "iolv_enumeratedValues")) {
 		// AID 1.2, Table 39: the encoded payload is a number, the decoded one

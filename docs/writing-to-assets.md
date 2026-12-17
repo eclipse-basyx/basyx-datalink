@@ -326,8 +326,8 @@ and v2c send the community in clear text, so anyone on the network path
 can read it and change a write; DataLink logs a warning when an SNMP write
 plan starts.
 
-IO-Link: the value is encoded by `iolv_type` and `iolv_byteLength` or
-`iolv_bitLength`, the inverse of [Decoding Values](design.md#decoding-values),
+IO-Link: the value is encoded by `iolv_type` and `iolv_byteLength`, the
+inverse of [Decoding Values](design.md#decoding-values),
 and sent as `{"iolink":{"valid":true,"value":[…]}}` for process data or
 `{"value":[…]}` for a parameter. A string is padded with NULs to
 `iolv_byteLength`, and an enumerated value is written as its number. The

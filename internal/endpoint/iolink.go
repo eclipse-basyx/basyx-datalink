@@ -179,14 +179,11 @@ func encodeIOLink(l *aid.IOLink, v any) ([]byte, error) {
 	return json.Marshal(map[string]any{"iolink": map[string]any{"valid": true, "value": values}})
 }
 
-// encodeIOLinkField encodes a value of a form without offsets.
+// encodeIOLinkField encodes a value of a form without offsets or bits.
 func encodeIOLinkField(f aid.IOLinkField, v any) ([]byte, error) {
 	size := f.ByteLength
 	if size == 0 {
 		size = f.Size
-	}
-	if f.BitLength != 0 && size == 0 {
-		size = (f.BitLength + 7) / 8
 	}
 	if f.Enum != nil {
 		text, ok := v.(string)
@@ -224,9 +221,6 @@ func encodeIOLinkField(f aid.IOLinkField, v any) ([]byte, error) {
 		size = 1 // a boolean or number of a payload of unknown length
 	}
 	bits := 8 * size
-	if f.BitLength != 0 {
-		bits = f.BitLength
-	}
 	var n uint64
 	switch x := v.(type) {
 	case bool:
@@ -234,10 +228,7 @@ func encodeIOLinkField(f aid.IOLinkField, v any) ([]byte, error) {
 			return nil, fmt.Errorf("%v is not a number", x)
 		}
 		if x {
-			n = 1
-			if f.BitLength == 0 {
-				n = 1<<bits - 1 // all bits set, as IO-Link's BooleanT in an octet
-			}
+			n = 1<<bits - 1 // all bits set, as IO-Link's BooleanT in an octet
 		}
 	case float64:
 		lo, hi := 0.0, math.Ldexp(1, bits)-1
