@@ -71,7 +71,7 @@ func TestIOLinkSink(t *testing.T) {
 		toIOLink(env)
 		sinkTo(env, "current_l2")
 	})
-	if f := strings.Join(plans[0].Findings, "\n"); !strings.Contains(f, "needs W or RW") {
+	if f := strings.Join(plans[0].Findings, "\n"); !strings.Contains(f, "needs W, WO or RW") {
 		t.Errorf("findings %q", f)
 	}
 }

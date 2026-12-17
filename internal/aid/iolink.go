@@ -70,7 +70,7 @@ var iolinkTypes = map[string]IOLinkField{
 // datapoint's place in the payload from the form, or for a nested property
 // from the form's iolv_payloadMapping entry that refers to it.
 func (p *Property) resolveIOLink(form []types.ISubmodelElement, ancestors []types.ISubmodelElement, element types.ISubmodelElement, write bool) error {
-	// An IODD writes access rights in lower case, such as rw.
+	// AID's R, W and RW, or an IODD's ro, wo and rw, without case.
 	method, access := aasutil.PropertyValue(form, "", "iolv_method"), strings.ToUpper(aasutil.PropertyValue(form, "", "iolv_accessRights"))
 	if access == "" {
 		access = "R" // AID 1.2, Table 35
@@ -80,10 +80,10 @@ func (p *Property) resolveIOLink(form []types.ISubmodelElement, ancestors []type
 		return fmt.Errorf("iolv_method %s: a property is read with GET", method)
 	case write && method != "" && method != "POST":
 		return fmt.Errorf("iolv_method %s: a property is written with POST", method)
-	case !write && access != "R" && access != "RW":
-		return fmt.Errorf("iolv_accessRights %s: the property can not be read", access)
-	case write && access != "W" && access != "RW":
-		return fmt.Errorf("iolv_accessRights %s: the property can not be written; it needs W or RW", access)
+	case !write && access != "R" && access != "RO" && access != "RW":
+		return fmt.Errorf("iolv_accessRights %s: the property can not be read; it needs R, RO or RW", access)
+	case write && access != "W" && access != "WO" && access != "RW":
+		return fmt.Errorf("iolv_accessRights %s: the property can not be written; it needs W, WO or RW", access)
 	case hasReference(aasutil.Child(form, "", "iolv_referenceToCondition")):
 		return fmt.Errorf("iolv_referenceToCondition is not supported yet")
 	}

@@ -261,7 +261,7 @@ as the runner gets it today.
 | OPC UA | always; the binding has no operation term | Write service on the Value attribute of the node |
 | MQTT | `mqv_controlPacket` is `publish` | PUBLISH to the topic, with `mqv_qos` and `mqv_retain` |
 | SNMP | `snmpv_pduType` is `SetRequestPDU` or not set | SET of the OID, with the type the agent reports for it |
-| IO-Link | `iolv_accessRights` is `W` or `RW`, and `iolv_method` is `POST` or not set | POST of the device's output process data, or of the parameter, to the master's REST API |
+| IO-Link | `iolv_accessRights` is `W`, `WO` or `RW`, without case, and `iolv_method` is `POST` or not set | POST of the device's output process data, or of the parameter, to the master's REST API |
 
 HTTP: the body is the value as JSON for `application/json` and its lexical
 form for `text/plain`, and has the content type of the form, else of the
