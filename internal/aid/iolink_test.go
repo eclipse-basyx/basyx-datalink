@@ -129,6 +129,12 @@ func TestIOLinkField(t *testing.T) {
 	if _, err := iolinkField([]types.ISubmodelElement{term("iolv_type", "uint8"), twice}); err == nil || !strings.Contains(err.Error(), "both mean") {
 		t.Errorf("one text twice: %v", err)
 	}
+	twice = collection("iolv_enumeratedValues",
+		collection("a", term("iolv_encodedPayload", "1"), term("iolv_decodedPayload", "On")),
+		collection("b", term("iolv_encodedPayload", "1"), term("iolv_decodedPayload", "Off")))
+	if _, err := iolinkField([]types.ISubmodelElement{term("iolv_type", "uint8"), twice}); err == nil || !strings.Contains(err.Error(), "means both") {
+		t.Errorf("one number twice: %v", err)
+	}
 	if _, err := iolinkField([]types.ISubmodelElement{term("iolv_type", "BooleanT"), term("iolv_byteLength", "9")}); err == nil {
 		t.Error("a boolean of 9 bytes is accepted")
 	}

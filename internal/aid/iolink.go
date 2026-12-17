@@ -262,8 +262,11 @@ func iolinkField(terms []types.ISubmodelElement) (IOLinkField, error) {
 		if f.Enum == nil {
 			f.Enum = map[int64]string{}
 		}
-		for m, text := range f.Enum { // a write needs one number per text
-			if text == decoded && m != n {
+		for m, text := range f.Enum { // one text per number, and one number per text for writes
+			switch {
+			case m == n && text != decoded:
+				return f, fmt.Errorf("iolv_enumeratedValues: %d means both %q and %q", n, text, decoded)
+			case m != n && text == decoded:
 				return f, fmt.Errorf("iolv_enumeratedValues: %d and %d both mean %q", m, n, decoded)
 			}
 		}
