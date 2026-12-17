@@ -494,8 +494,9 @@ A source of a device reads its input process data,
 `GET …/processdata/getdata/value?format=byteArray`, and a sink writes its
 output process data, `POST …/processdata/value`; a parameter is read and
 written at `…/value`. `iolv_method` must be `GET` for a source and `POST`
-for a sink, or not set. `iolv_accessRights` must be `R` or `RW` for a
-source and `W` or `RW` for a sink; it is `R` if not set, as in AID 1.2.
+for a sink, or not set. `iolv_accessRights`, without case, must be `R` or
+`RW` for a source and `W` or `RW` for a sink; it is `R` if not set, as in
+AID 1.2.
 `iolv_referenceToCondition` gives an invalid mapping, since AID does not
 say how a condition is checked. Security is `nosec` or `basic`, as for
 HTTP.
