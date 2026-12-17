@@ -517,7 +517,7 @@ the payload. Bits are taken of booleans and integers, at most 64 of them.
 `iolv_enumeratedValues` turns an integer into the text of its
 `iolv_decodedPayload`; the template has the value types of the encoded and
 decoded payload the other way round, so DataLink takes the encoded one as
-a number in any notation `strconv.ParseInt` reads, such as `1` or `0x1`.
+a decimal number, or a hexadecimal one such as `0x1`; `010` is ten.
 The property's `type` must fit what the datapoint decodes to: `number` or
 `integer` for numbers, `boolean` for booleans, `string` for strings and
 enumerated values, or no type; any other gives an invalid mapping.

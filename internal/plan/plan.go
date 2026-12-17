@@ -160,8 +160,10 @@ func node(submodel, path string, d *aid.Property) string {
 	case d != nil && d.IOLink != nil:
 		// The URL of the parameter, or of the input or output process data,
 		// which are different datapoints, without the query that only reads
-		// have. shortcut: parameters by index or name as written; resolve
-		// names if AIDs use both for one parameter.
+		// have. shortcut: parameters by index or name as written, and a
+		// parameter apart from its subindices; resolve names and link
+		// subindices if AIDs read a record and write a part of it. The run
+		// time check still links each device sink to its AID's sources.
 		return strings.TrimSuffix(d.Href, "?format=byteArray")
 	}
 	return submodel + "/" + path

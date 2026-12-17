@@ -249,7 +249,11 @@ func iolinkField(terms []types.ISubmodelElement) (IOLinkField, error) {
 		// its meaning; the template has their value types the other way round.
 		c := aasutil.Children(e)
 		encoded, decoded := aasutil.PropertyValue(c, "", "iolv_encodedPayload"), aasutil.PropertyValue(c, "", "iolv_decodedPayload")
-		n, err := strconv.ParseInt(strings.TrimSpace(encoded), 0, 64)
+		encoded = strings.TrimSpace(encoded)
+		n, err := strconv.ParseInt(encoded, 10, 64) // so 010 is ten, not octal
+		if err != nil {
+			n, err = strconv.ParseInt(encoded, 0, 64) // 0x1
+		}
 		if err != nil || decoded == "" {
 			return f, fmt.Errorf("iolv_enumeratedValues: %q is not a number with its meaning", encoded)
 		}

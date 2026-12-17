@@ -108,9 +108,10 @@ func TestResolveIOLink(t *testing.T) {
 func TestIOLinkField(t *testing.T) {
 	enum := collection("iolv_enumeratedValues",
 		collection("e0", term("iolv_encodedPayload", "0"), term("iolv_decodedPayload", "Stopped")),
-		collection("e1", term("iolv_encodedPayload", "0x1"), term("iolv_decodedPayload", "Running")))
+		collection("e1", term("iolv_encodedPayload", "0x1"), term("iolv_decodedPayload", "Running")),
+		collection("e10", term("iolv_encodedPayload", "010"), term("iolv_decodedPayload", "Fault")))
 	f, err := iolinkField([]types.ISubmodelElement{term("iolv_type", "UIntegerT"), term("iolv_bitOffset", "4"), term("iolv_bitLength", "2"), enum})
-	want := IOLinkField{Kind: "uint", BitOffset: 4, BitLength: 2, Enum: map[int64]string{0: "Stopped", 1: "Running"}}
+	want := IOLinkField{Kind: "uint", BitOffset: 4, BitLength: 2, Enum: map[int64]string{0: "Stopped", 1: "Running", 10: "Fault"}}
 	if err != nil || !reflect.DeepEqual(f, want) {
 		t.Errorf("got %+v, %v", f, err)
 	}
