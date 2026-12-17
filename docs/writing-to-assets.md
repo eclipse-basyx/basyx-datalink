@@ -338,8 +338,10 @@ valve block.
 The master's answers count as for HTTP: a 2xx is written, a 4xx, such as
 400 with the API's error code 206 for a value of the wrong length, is
 refused, and 408, 429 and 5xx are failures. Setting process data or a
-parameter is idempotent, so an unclear failure is retried, unlike an HTTP
-POST. Version 1.0.0 of the API's schema names the key `ioLink`, its text
+parameter that can be read is idempotent, so an unclear failure is retried,
+unlike an HTTP POST. A parameter with `iolv_accessRights` `W` or `WO` is
+taken as a command, such as SystemCommand (index 2) for a teach-in or a
+reset, which would run again; its unclear failures are not retried. Version 1.0.0 of the API's schema names the key `ioLink`, its text
 and version 2 `iolink`; DataLink sends `iolink`, and a master that takes
 only `ioLink` refuses the write.
 
@@ -370,7 +372,8 @@ The device writer works like the AAS writer of
 * A write that may have reached the device and got no clear answer, such
   as a timeout after sending, is retried only if the operation is
   idempotent: HTTP PUT, Modbus writes, the OPC UA Write service, MQTT
-  publishes, SNMP SETs and IO-Link writes. HTTP POST and PATCH are not retried. The plan is `failing`
+  publishes, SNMP SETs and IO-Link writes. HTTP POST and PATCH and IO-Link
+  commands are not retried. The plan is `failing`
   with the error that the outcome is unknown, until the next value.
 * A refused write is not retried. It is sent again only when the value
   changes, since a device refuses most values for good (out of range,

@@ -24,6 +24,9 @@ type IOLink struct {
 	// {"value":[…]}, rather than process data, whose body is
 	// {"iolink":{"valid":…,"value":[…]}}.
 	Parameter bool
+	// Command tells that the parameter can only be written, as a
+	// command such as SystemCommand, which runs again if sent again.
+	Command bool
 	IOLinkField
 }
 
@@ -118,6 +121,7 @@ func (p *Property) resolveIOLink(form []types.ISubmodelElement, ancestors []type
 		return fmt.Errorf("href %q names no device, such as /iolink/v1/devices/master1port2, or no parameter of one", p.Href)
 	}
 	l := &IOLink{Parameter: m[2] != ""}
+	l.Command = l.Parameter && (access == "W" || access == "WO")
 	switch {
 	case l.Parameter:
 		resolved.Path = m[1] + m[2] + "/value"

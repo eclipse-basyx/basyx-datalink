@@ -106,6 +106,8 @@ func TestResolveIOLink(t *testing.T) {
 		}
 		if err != nil || p.Href != c.want {
 			t.Errorf("%s: got %q, %v", c.name, p.Href, err)
+		} else if command := c.name == "IODD write only"; p.IOLink.Command != command {
+			t.Errorf("%s: command %v", c.name, p.IOLink.Command)
 		}
 	}
 }
