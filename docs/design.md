@@ -525,9 +525,10 @@ takes its place in the payload from the entry of the form's
 reference is compared from the top-level property on, since the AID's own
 example names the wrong interface in it. A nested property without an
 entry, and the top-level property itself, give an invalid mapping. A sink
-must write the whole payload: a form with a byte or bit offset gives an
-invalid mapping, since writing one datapoint of a larger payload would
-need the other bytes, which another writer may own.
+must write the whole payload: a form with a byte or bit offset, also a bit
+offset of 0, or with a bit length that is not whole bytes gives an invalid
+mapping, since writing one datapoint of a larger payload would need the
+other bits, which another writer may own.
 
 ### Plans and Fingerprints
 

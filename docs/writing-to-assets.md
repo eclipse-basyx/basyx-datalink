@@ -331,8 +331,10 @@ IO-Link: the value is encoded by `iolv_type` and `iolv_byteLength` or
 and sent as `{"iolink":{"valid":true,"value":[…]}}` for process data or
 `{"value":[…]}` for a parameter. A string is padded with NULs to
 `iolv_byteLength`, and an enumerated value is written as its number. The
-form must cover the whole payload: a byte or bit offset gives an invalid
-mapping, since the other bytes of the payload may belong to another writer.
+form must cover the whole payload: a byte or bit offset, or a bit length
+that is not whole bytes, gives an invalid mapping, since the other bits of
+the payload may belong to another writer, such as the other valves of a
+valve block.
 The master's answers count as for HTTP: a 2xx is written, a 4xx, such as
 400 with the API's error code 206 for a value of the wrong length, is
 refused, and 408, 429 and 5xx are failures. Setting process data or a

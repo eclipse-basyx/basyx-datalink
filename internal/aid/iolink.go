@@ -141,7 +141,8 @@ func (p *Property) resolveIOLink(form []types.ISubmodelElement, ancestors []type
 	if l.IOLinkField, err = iolinkField(field); err != nil {
 		return err
 	}
-	if write && (l.ByteOffset != 0 || l.BitOffset != 0) {
+	// A bit field shorter than its bytes would clear the other bits.
+	if write && (l.ByteOffset != 0 || l.BitOffset != 0 || l.BitLength%8 != 0) {
 		return fmt.Errorf("a datapoint inside a larger payload can not be written; the form must cover the whole payload")
 	}
 	if (l.Kind == "string" || l.Enum != nil) && p.Type != "" && p.Type != "string" {
@@ -190,6 +191,7 @@ func iolinkField(terms []types.ISubmodelElement) (IOLinkField, error) {
 		}
 		return f, fmt.Errorf("iolv_type %s is not supported", typ)
 	}
+	bits := false // a bit term is set, also to 0
 	for _, t := range []struct {
 		term string
 		to   *int
@@ -198,13 +200,13 @@ func iolinkField(terms []types.ISubmodelElement) (IOLinkField, error) {
 		if v == "" {
 			continue
 		}
+		bits = bits || strings.HasPrefix(t.term, "iolv_bit")
 		n, err := strconv.Atoi(v)
 		if err != nil || n < 0 || n > 1<<16 {
 			return f, fmt.Errorf("%s %q is not a byte or bit count", t.term, v)
 		}
 		*t.to = n
 	}
-	bits := f.BitLength != 0 || f.BitOffset != 0
 	switch {
 	case f.ByteLength != 0 && f.Size != 0 && f.ByteLength != f.Size:
 		return f, fmt.Errorf("iolv_byteLength %d does not fit iolv_type %s", f.ByteLength, typ)

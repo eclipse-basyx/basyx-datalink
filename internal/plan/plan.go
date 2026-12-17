@@ -159,9 +159,10 @@ func node(submodel, path string, d *aid.Property) string {
 		return d.Href // snmp://host:port/OID
 	case d != nil && d.IOLink != nil:
 		// The URL of the parameter, or of the input or output process data,
-		// which are different datapoints. shortcut: parameters by index or
-		// name as written; resolve names if AIDs use both for one parameter.
-		return d.Href
+		// which are different datapoints, without the query that only reads
+		// have. shortcut: parameters by index or name as written; resolve
+		// names if AIDs use both for one parameter.
+		return strings.TrimSuffix(d.Href, "?format=byteArray")
 	}
 	return submodel + "/" + path
 }

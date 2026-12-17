@@ -71,6 +71,10 @@ func TestResolveIOLink(t *testing.T) {
 		{"open integer", "iolink.http://m", "/iolink/v1/devices/d", map[string]string{"iolv_type": "UIntegerT"}, false, "needs iolv_bitLength"},
 		{"negative offset", "iolink.http://m", "/iolink/v1/devices/d", map[string]string{"iolv_type": "uint8", "iolv_byteOffset": "-1"}, false, "not a byte or bit count"},
 		{"write part", "iolink.http://m", "/iolink/v1/devices/d", map[string]string{"iolv_type": "uint8", "iolv_accessRights": "RW", "iolv_byteOffset": "1"}, true, "inside a larger payload"},
+		{"write first bit", "iolink.http://m", "/iolink/v1/devices/d", map[string]string{"iolv_type": "BooleanT", "iolv_accessRights": "W", "iolv_bitOffset": "0"}, true, "inside a larger payload"},
+		{"write bits", "iolink.http://m", "/iolink/v1/devices/d", map[string]string{"iolv_type": "UIntegerT", "iolv_accessRights": "W", "iolv_bitLength": "12"}, true, "inside a larger payload"},
+		{"write whole bytes", "iolink.http://m", "/iolink/v1/devices/d", map[string]string{"iolv_type": "UIntegerT", "iolv_accessRights": "W", "iolv_bitOffset": "0", "iolv_bitLength": "16"}, true,
+			"http://m/iolink/v1/devices/d/processdata/value"},
 	}
 	for _, c := range cases {
 		var form []types.ISubmodelElement
@@ -103,8 +107,13 @@ func TestIOLinkField(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(f, want) {
 		t.Errorf("got %+v, %v", f, err)
 	}
-	if f, err := iolinkField([]types.ISubmodelElement{term("iolv_type", "BooleanT"), term("iolv_bitOffset", "7")}); err != nil || f.BitLength != 1 {
-		t.Errorf("boolean bit: %+v, %v", f, err)
+	for _, offset := range []string{"0", "7"} {
+		if f, err := iolinkField([]types.ISubmodelElement{term("iolv_type", "BooleanT"), term("iolv_bitOffset", offset)}); err != nil || f.BitLength != 1 {
+			t.Errorf("boolean bit %s: %+v, %v", offset, f, err)
+		}
+	}
+	if _, err := iolinkField([]types.ISubmodelElement{term("iolv_type", "uint8"), term("iolv_bitOffset", "0")}); err == nil {
+		t.Error("iolv_bitOffset 0 without iolv_bitLength is accepted")
 	}
 	if _, err := iolinkField([]types.ISubmodelElement{term("iolv_type", "float32"), enum}); err == nil {
 		t.Error("enumerated values of a float32 are accepted")
