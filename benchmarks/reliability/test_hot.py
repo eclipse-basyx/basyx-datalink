@@ -3,7 +3,7 @@
 
 import unittest
 
-from hot import COUNT, COUNTERS, NS, PERIOD, summarize
+from hot import COUNT, COUNTERS, NS, PERIOD, match, parse_metrics, summarize
 
 
 class Ordered(unittest.TestCase):
@@ -22,6 +22,7 @@ class Ordered(unittest.TestCase):
         self.state.update(
             kind="metrics",
             queue_pending=0,
+            writes_pending=0,
             queue_oldest_seconds=0,
             writes_oldest_seconds=0,
         )
@@ -67,3 +68,25 @@ class Ordered(unittest.TestCase):
         self.assertEqual(self.result()["first_unmet"], "backlog growth")
         self.state["source_replaced_total"] = 1
         self.assertEqual(self.result()["first_unmet"], "replacement")
+
+    def test_patch_only(self):
+        target = "/x/$value"
+        w = {"Value": "a", "Method": "PUT", "Path": target}
+        self.assertEqual(match(w, target, {"a": 0}), -1)
+        w["Method"] = "PATCH"
+        self.assertEqual(match(w, target, {"a": 0}), 0)
+        w["Path"] = "/x"
+        self.assertEqual(match(w, target, {"a": 0}), -1)
+
+    def test_writer_failure(self):
+        metrics = "".join(
+            f"datalink_{k} 0\n"
+            for k in self.state
+            if k != "kind" and k not in ("writes_failed", "writes_refused")
+        )
+        self.assertEqual(parse_metrics(metrics)["writes_failed"], 0)
+        for label in ("failed", "refused"):
+            self.state.update(
+                parse_metrics(metrics + f'datalink_writes_total{{result="{label}"}} 1')
+            )
+            self.assertEqual(self.result()["first_unmet"], "writer failure")

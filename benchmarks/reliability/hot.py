@@ -23,6 +23,8 @@ COUNTERS = (
     "sink_unchanged_total",
     "writes_delayed_total",
     "queue_overflows_total",
+    "writes_failed",
+    "writes_refused",
 )
 
 
@@ -31,9 +33,18 @@ def metrics():
 
     response = requests.get("http://datalink:9090/metrics", timeout=5)
     response.raise_for_status()
-    fields = {}
-    for line in response.text.splitlines():
-        if line.startswith("datalink_") and "{" not in line:
+    return {"at": now(), **parse_metrics(response.text)}
+
+
+def parse_metrics(text):
+    # Labelled counters appear only after the first failure of each kind.
+    fields = {"writes_failed": 0, "writes_refused": 0}
+    for line in text.splitlines():
+        if line.startswith("datalink_writes_total{"):
+            for result in ("failed", "refused"):
+                if f'result="{result}"' in line:
+                    fields["writes_" + result] += float(line.split()[1])
+        elif line.startswith("datalink_") and "{" not in line:
             key, value = line.split()
             fields[key.removeprefix("datalink_")] = float(value)
     keys = (
@@ -43,13 +54,19 @@ def metrics():
         "writes_pending",
         "writes_oldest_seconds",
     )
-    return {"at": now(), **{k: fields[k] for k in keys}}
+    return {k: fields[k] for k in keys}
+
+
+def match(write, target, values):
+    if write["Method"] != "PATCH" or write["Path"] != target:
+        return -1
+    return values.get(write["Value"], -1)
 
 
 def drive(mode):
     import model
     from benchmark import Load
-    from shared.client import collect, emit, path, pause, stored
+    from shared.client import base, collect, emit, http, path, pause, stored
     from tools.loadgen import message
 
     mapper = mode in ("latest", "queued")
@@ -121,15 +138,11 @@ def drive(mode):
     emit("inputs", start=start, sent=sent, arrivals=arrivals, errors=errors, lost=lost)
     # Keep observer order. Match both the exact value and the target.
     for _ in range(121):
-        batch = collect()
-        observed = [
-            [
-                values.get(w["Value"], -1) if w["Path"] == target else -1,
-                w["At"],
-                w["Status"],
-            ]
-            for w in batch
-        ]
+        # shared.client.collect normalizes whole-Property PUTs for RWTH.
+        response = http.post(base + "/collect", timeout=30)
+        response.raise_for_status()
+        batch = response.json() or []
+        observed = [[match(w, target, values), w["At"], w["Status"]] for w in batch]
         emit("responses", writes=observed)
         state = metrics() if mapper else {}
         if mapper:
@@ -217,6 +230,10 @@ def summarize(rows, samples, restarts, mode):
         ("restart", restarts == 0),
         ("foreign", not foreign),
         ("failed request", not failed),
+        (
+            "writer failure",
+            not (delta.get("writes_failed") or delta.get("writes_refused")),
+        ),
         ("duplicate", not repeats),
         ("order", not inversions),
         (

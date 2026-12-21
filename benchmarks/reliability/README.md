@@ -137,10 +137,14 @@ persistent connection. Its CPU and memory samples cover the repository.
 It reports dispatch lag including time blocked on the previous PATCH.
 
 The observer records repository completion times. The driver requires
-the exact path and value, including sequence number, timestamp and
+the PATCH method, exact path and value, including sequence number, timestamp and
 padding. It checks observer order, matches each success once, separates
 responses in the one-second grace period and reads the final value.
-An unsuccessful attempt fails the run even if a retry succeeds. A
+The disposable observer records the HTTP method. The driver reads
+the raw path before the shared fixture normalizes whole-Property PUTs.
+Observer errors and DataLink failed and refused counter deltas are
+checked independently. An unsuccessful attempt fails the run even
+if a retry succeeds. A
 publish error, missing reference delivery, disconnect or excessive lag
 makes the result inconclusive under the input checks above. Keep these
 runs and repeat until there are at least three valid ordered runs.

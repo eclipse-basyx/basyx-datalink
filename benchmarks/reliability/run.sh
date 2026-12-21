@@ -33,6 +33,9 @@ checkout() {
 }
 checkout "$out/fixture" https://github.com/eclipse-basyx/basyx-datalink.git "$fixture"
 checkout "$CAMEL" https://github.com/AAU-AASPIRE/aas-camel-dmp.git "$evaluation"
+if [ "$1" = hot ]; then
+    git -C "$out/fixture" apply --unidiff-zero "$PWD/benchmarks/reliability/observer.patch"
+fi
 cp benchmarks/reliability/*.py "$out/fixture/benchmarks/"
 {
     git rev-parse HEAD
