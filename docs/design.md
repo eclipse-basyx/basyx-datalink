@@ -1067,9 +1067,10 @@ partial submodel values is checked.
 By default, the runner keeps the latest update per source and the writer
 keeps one waiting value per sink in addition to the active PATCH. This
 suits current state. To retain intermediate changes, set a positive
-capacity in `aas.writes.queues` for the mapping ID shown by
-`GET /mappings`. The index after `#` starts at zero. Review these entries
-when reordering an AIMC, since they follow positions. Device commands
+capacity in `aas.writes.queues` for the AIMC submodel ID followed by `#`
+and its current zero-based position in `MappingConfigurations`. Review
+these entries after any insertion, deletion or reorder. A running plan
+can keep its previous ID in `GET /mappings` until it restarts. Device commands
 keep their existing delivery rules.
 
 Each selected mapping admits up to that many source updates in arrival
@@ -1083,8 +1084,10 @@ are reported as usual. This orders one mapping's writes, with no transaction
 across Properties or ordering between mappings. A lost response can cause
 a repeated PATCH.
 
-A full queue drops the incoming update and increments
-`datalink_queue_overflows_total`. Size capacity for the peak input rate
+A full queue skips evaluation of the incoming update and increments
+`datalink_queue_overflows_total`. If that update reports a failed or empty
+source, the runner remembers the invalidation by source and applies it
+after the admitted updates, before evaluating later arrivals. Size capacity for the peak input rate
 times the stall duration to absorb, allowing for the active update. Memory
 also depends on payload size. Stopping, reconfiguring or handing off a
 plan discards queued updates. A PATCH already sent may complete. There is

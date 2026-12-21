@@ -20,6 +20,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/eclipse-aascw/aas-client3.2-golang/client"
 	"github.com/eclipse-aascw/aas-core3.2-golang/types"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
@@ -454,6 +455,9 @@ func (a *pausedRepository) Patch(ctx context.Context, _, _ string, e types.ISubm
 		return ctx.Err()
 	case <-a.gate:
 	}
+	if *e.(types.IProperty).Value() == "7" {
+		return client.ErrForbidden
+	}
 	if len(a.attempts) == 1 {
 		return errors.New("temporary outage")
 	}
@@ -469,7 +473,9 @@ func TestOrderedDelivery(t *testing.T) {
 		go w.Run(t.Context())
 		src := &fakeSources{}
 		p := plan.Plan{ID: "urn:aimc#0", Fingerprint: "fp", QueueCapacity: 3, Sources: []plan.Source{{ID: "x"}}, Sinks: []plan.Sink{{ID: "x", ValueType: types.DataTypeDefXSDDouble}}}
-		r := Start(t.Context(), p, src, w, quiet)
+		s := NewSupervisor(src, w, quiet)
+		s.Apply(t.Context(), []plan.Plan{p})
+		r := s.runners[p.Fingerprint]
 		synctest.Wait()
 		src.push(1.0)
 		time.Sleep(100 * time.Millisecond)
@@ -485,10 +491,21 @@ func TestOrderedDelivery(t *testing.T) {
 			t.Fatalf("overflow %v", n)
 		}
 		close(repo.gate)
+		synctest.Wait()
+		if st := s.Status()[0]; st.State != "failing" || st.Sink != "x" || st.Error != "temporary outage" {
+			t.Fatalf("first retry %+v", st)
+		}
 		time.Sleep(2 * time.Second)
 		synctest.Wait()
 		if !slices.Equal(repo.attempts, []string{"1", "1", "2", "3"}) || r.Status().Queued != 0 {
 			t.Fatalf("after drain: %+v, attempts %v", r.Status(), repo.attempts)
+		}
+		src.push(7.0)
+		src.push(8.0)
+		time.Sleep(2 * time.Second)
+		synctest.Wait()
+		if st := s.Status()[0]; st.State != "running" || st.Queued != 0 || st.SinkValues["x"].Value != "8" || !slices.Equal(repo.attempts, []string{"1", "1", "2", "3", "7", "8"}) {
+			t.Fatalf("after refusal: %+v, attempts %v", st, repo.attempts)
 		}
 		repo.gate = make(chan struct{})
 		src.push(5.0)
@@ -501,6 +518,26 @@ func TestOrderedDelivery(t *testing.T) {
 		synctest.Wait()
 		if n, _ := w.Backlog(); n != 0 || slices.Contains(repo.attempts, "6") {
 			t.Fatalf("stopped: %d pending, attempts %v", n, repo.attempts)
+		}
+	})
+}
+
+func TestOverflowInvalidatesSource(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		sinks := newSinks()
+		sinks.gate = make(chan struct{})
+		p := plan.Plan{QueueCapacity: 1, Sources: []plan.Source{{ID: "a"}, {ID: "b"}}, Sinks: []plan.Sink{{ID: "a"}, {ID: "b"}}}
+		r := Start(t.Context(), p, &fakeSources{}, sinks, quiet)
+		r.send(update{source: "a", value: 1.0})
+		synctest.Wait()
+		r.send(update{source: "a", err: errors.New("offline")})
+		close(sinks.gate)
+		synctest.Wait()
+		r.send(update{source: "b", value: 2.0})
+		synctest.Wait()
+		r.Stop()
+		if st := r.Status(); st.State != "degraded" || st.Source != "a" || !slices.Equal(sinks.history, []any{1.0, 2.0}) {
+			t.Fatalf("%+v, writes %v", st, sinks.history)
 		}
 	})
 }

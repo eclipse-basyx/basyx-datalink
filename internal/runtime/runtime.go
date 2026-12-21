@@ -116,6 +116,13 @@ type update struct {
 	cause  string // the event that caused the read of an AAS source
 }
 
+type queuedUpdate struct {
+	update
+	// An overflow must not leave a failed or empty source fresh. Invalidate
+	// after the admitted tail and before any later evaluation.
+	invalidate map[string]error
+}
+
 // Runner runs one plan.
 type Runner struct {
 	plan    plan.Plan
@@ -129,7 +136,7 @@ type Runner struct {
 	// Sources deliver into latest without blocking, so a slow plan does not
 	// hold up an MQTT connection that other plans share.
 	mu     sync.Mutex
-	queue  []update // includes the update being evaluated, until its writes finish
+	queue  []queuedUpdate // includes the update being evaluated, until its writes finish
 	latest map[string]update
 	wake   chan struct{}
 	status Status
@@ -360,8 +367,15 @@ func (r *Runner) send(us ...update) {
 		if capacity := r.plan.QueueCapacity; capacity > 0 {
 			if len(r.queue) == capacity {
 				overflows.Add(context.Background(), 1)
+				if u.err != nil || u.value == nil {
+					tail := &r.queue[len(r.queue)-1]
+					if tail.invalidate == nil {
+						tail.invalidate = map[string]error{}
+					}
+					tail.invalidate[u.source] = u.err
+				}
 			} else {
-				r.queue = append(r.queue, u)
+				r.queue = append(r.queue, queuedUpdate{update: u})
 			}
 			continue
 		}
@@ -455,7 +469,7 @@ func (r *Runner) run(ctx context.Context) {
 		r.mu.Lock()
 		// A second wake can arrive before the first takes all updates.
 		if r.plan.QueueCapacity > 0 && len(r.queue) > 0 {
-			u := r.queue[0]
+			u := r.queue[0].update
 			r.latest[u.source] = u
 		}
 		if len(r.latest) == 0 {
@@ -625,7 +639,11 @@ func (r *Runner) run(ctx context.Context) {
 		}
 		if r.plan.QueueCapacity > 0 {
 			r.mu.Lock()
-			r.queue[0] = update{}
+			invalid := r.queue[0].invalidate
+			for source, err := range invalid {
+				apply(update{source: source, err: err}, values, stale, r.status.SourceValues)
+			}
+			r.queue[0] = queuedUpdate{}
 			r.queue = r.queue[1:]
 			if len(r.queue) > 0 {
 				select {
@@ -634,6 +652,9 @@ func (r *Runner) run(ctx context.Context) {
 				}
 			}
 			r.mu.Unlock()
+			if len(invalid) > 0 {
+				settle()
+			}
 		}
 	}
 }
@@ -858,7 +879,7 @@ func (s *Supervisor) Status() []Status {
 			}
 		}
 		// Writes fail apart from the evaluation, in the writer.
-		if st.State == "running" || st.State == "degraded" {
+		if st.State == "running" || st.State == "degraded" || st.State == "starting" && r.plan.QueueCapacity > 0 {
 			if sink, since, err := sinks.Failure(&r.plan); sink != "" {
 				st.State, st.Since, st.Error, st.Source, st.Sink = "failing", since, short(err), "", sink
 			}
