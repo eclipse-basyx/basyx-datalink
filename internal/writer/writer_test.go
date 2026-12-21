@@ -186,6 +186,11 @@ func TestDeliveryMetrics(t *testing.T) {
 		if n, age := w.Backlog(); n != 0 || age != 0 {
 			t.Fatalf("forgotten %d, age %v", n, age)
 		}
+		time.Sleep(time.Second)
+		synctest.Wait()
+		if r.attempts != 3 {
+			t.Fatalf("sent forgotten value: %v", r.got())
+		}
 	})
 }
 

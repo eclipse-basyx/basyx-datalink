@@ -83,6 +83,11 @@ var (
 	reads, _     = meter.Int64Counter("datalink.reads", metric.WithDescription("Values and errors that sources delivered, by endpoint origin, or aas for AAS sources, and result"))
 )
 
+// InitMetrics exposes zero counters before the first overload.
+func InitMetrics(ctx context.Context) {
+	replaced.Add(ctx, 0)
+}
+
 var tracer = otel.Tracer("github.com/eclipse-basyx/basyx-datalink/internal/runtime")
 
 // source is a source's endpoint, for its reads' metrics and span events.
@@ -432,6 +437,11 @@ func (r *Runner) run(ctx context.Context) {
 			before = maps.Clone(values)
 		}
 		r.mu.Lock()
+		// A second wake can arrive before the first takes all updates.
+		if len(r.latest) == 0 {
+			r.mu.Unlock()
+			continue
+		}
 		for _, u := range r.latest {
 			// A value from DataLink's own write is left out of the values,
 			// so that a change of another source does not send it either.

@@ -324,6 +324,8 @@ var metrics = sync.OnceValues(func() (*prometheus.Registry, error) {
 		return nil, err
 	}
 	otel.SetMeterProvider(sdkmetric.NewMeterProvider(sdkmetric.WithReader(exporter)))
+	runtime.InitMetrics(context.Background())
+	writer.InitMetrics(context.Background())
 	return registry, nil
 })
 

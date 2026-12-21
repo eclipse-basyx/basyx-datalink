@@ -509,6 +509,25 @@ func TestServeMetrics(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer stop()
+	registry, err := metrics()
+	if err != nil {
+		t.Fatal(err)
+	}
+	families, err := registry.Gather()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"datalink_source_replaced_total", "datalink_sink_replaced_total", "datalink_sink_unchanged_total", "datalink_writes_delayed_total"} {
+		found := false
+		for _, family := range families {
+			if family.GetName() == name {
+				found = len(family.Metric) == 1 && len(family.Metric[0].Label) == 0
+			}
+		}
+		if !found {
+			t.Errorf("missing unlabelled counter %s on idle scrape", name)
+		}
+	}
 	// An instrument made before the meter provider was set.
 	b := mqtttest.New(t, "")
 	pool := endpoint.NewPool(netguard.New([]netguard.Entry{{Prefix: netip.MustParsePrefix("127.0.0.0/8")}}), secrets.Store{}, aasclient.Repository{}, log)

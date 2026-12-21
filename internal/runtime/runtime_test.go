@@ -17,6 +17,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"go.opentelemetry.io/otel/attribute"
@@ -438,18 +439,23 @@ func TestSubscribeIsRetried(t *testing.T) {
 }
 
 func TestReplacedBeforeEvaluation(t *testing.T) {
-	before := telemetrytest.Value(t, "datalink.source.replaced")
-	sources, sinks := &fakeSources{}, newSinks()
-	p := plan.Plan{Sources: []plan.Source{{ID: "x"}}, Sinks: []plan.Sink{{ID: "x"}}}
-	r := Start(t.Context(), p, sources, sinks, quiet)
-	waitFor(t, "subscription", sources.subscribed)
-	// One lock holds the runner until all three deliveries are in.
-	r.send(update{source: "x", value: 1.0}, update{source: "x", value: 2.0}, update{source: "x", value: 3.0})
-	waitFor(t, "newest value", func() bool { return sinks.get("x") == 3.0 })
-	r.Stop()
-	if got := telemetrytest.Value(t, "datalink.source.replaced") - before; got != 2 || !slices.Equal(sinks.history, []any{3.0}) {
-		t.Fatalf("replacements %v, evaluations %v", got, sinks.history)
-	}
+	telemetrytest.Start()
+	synctest.Test(t, func(t *testing.T) {
+		before := telemetrytest.Value(t, "datalink.source.replaced")
+		sources, sinks := &fakeSources{}, newSinks()
+		p := plan.Plan{Sources: []plan.Source{{ID: "x"}}, Sinks: []plan.Sink{{ID: "x"}}}
+		r := Start(t.Context(), p, sources, sinks, quiet)
+		synctest.Wait()
+		// One lock holds the runner until all three deliveries are in.
+		r.send(update{source: "x", value: 1.0}, update{source: "x", value: 2.0}, update{source: "x", value: 3.0})
+		synctest.Wait()
+		r.wake <- struct{}{} // another delivery woke the runner before it took the batch
+		synctest.Wait()
+		r.Stop()
+		if got := telemetrytest.Value(t, "datalink.source.replaced") - before; got != 2 || !slices.Equal(sinks.history, []any{3.0}) {
+			t.Fatalf("replacements %v, evaluations %v", got, sinks.history)
+		}
+	})
 }
 
 func TestSlowPlanDoesNotBlockDelivery(t *testing.T) {

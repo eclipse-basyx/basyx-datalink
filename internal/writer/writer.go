@@ -310,7 +310,13 @@ func (w *Writer) Run(ctx context.Context) {
 				case <-ticker.C:
 				}
 			}
-			w.send(ctx, k, it)
+			// Forget can withdraw a selected write while it waits for a tick.
+			w.mu.Lock()
+			active := w.active == it
+			w.mu.Unlock()
+			if active {
+				w.send(ctx, k, it)
+			}
 		}
 	}
 }
@@ -370,6 +376,13 @@ var (
 	writeRefused = metric.WithAttributeSet(attribute.NewSet(attribute.String("result", "refused")))
 	writeFailed  = metric.WithAttributeSet(attribute.NewSet(attribute.String("result", "failed")))
 )
+
+// InitMetrics exposes zero counters before the first overload.
+func InitMetrics(ctx context.Context) {
+	replaced.Add(ctx, 0)
+	unchanged.Add(ctx, 0)
+	delayed.Add(ctx, 0)
+}
 
 func (w *Writer) send(ctx context.Context, k key, it *item) {
 	// A span per attempt, under the evaluation that gave the value. Values
