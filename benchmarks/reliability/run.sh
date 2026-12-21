@@ -5,7 +5,7 @@ set -eu
 cd "$(dirname "$0")/../.."
 case "${1:-}" in
     hot)
-        case "${2:-}" in latest|queued|serial|camel) ;; *) exit 2;; esac
+        case "${2:-}" in latest|queued|serial|camel|camel4096) ;; *) exit 2;; esac
         [ "${3:-10000}" = 10000 ] || exit 2
         ;;
     smoke|hour|mosquitto|repository)
@@ -55,10 +55,17 @@ services:
   driver:
     image: ${COMPOSE_PROJECT_NAME}:driver
 YAML
+if [ "${2:-}" = camel4096 ]; then
+    cat >>reliability.yaml <<'YAML'
+  camel:
+    environment:
+      JAVA_OPTS: "-Xmx1g -Ddmp.pendingEvaluations=4096"
+YAML
+fi
 trap 'docker compose down -v' EXIT
 trap 'exit 1' INT TERM
 docker compose build driver aas-env
-if [ "${2:-}" = camel ]; then docker compose build camel; fi
+case "${2:-}" in camel|camel4096) docker compose build camel ;; esac
 docker compose run --rm -T --no-deps --entrypoint python driver /bench/driver_checks.py
 docker compose config --images >>"$out/versions.txt"
 docker image inspect "$COMPOSE_PROJECT_NAME:mapper" --format '{{.Id}}' >>"$out/versions.txt"

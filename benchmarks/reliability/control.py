@@ -91,13 +91,49 @@ def summarize(rows, samples, restarts, case, queued, limit):
     }
 
 
+def check_camel(container, mode, out):
+    # The pinned image execs Java as PID 1. Check what the JVM received,
+    # including any extra options inherited through the environment.
+    def proc(name):
+        return (
+            subprocess.check_output(
+                ["docker", "exec", container, "cat", "/proc/1/" + name], text=True
+            )
+            .strip("\0")
+            .split("\0")
+        )
+
+    args = proc("cmdline")
+    env = [
+        v
+        for v in proc("environ")
+        if v.startswith(
+            ("JAVA_OPTS=", "JAVA_TOOL_OPTIONS=", "_JAVA_OPTIONS=", "JDK_JAVA_OPTIONS=")
+        )
+    ]
+    (out / "jvm.txt").write_text("\n".join(args + env) + "\n")
+    opts = ["-Xmx1g"]
+    if mode == "camel4096":
+        opts.append("-Ddmp.pendingEvaluations=4096")
+    if args != [
+        "java",
+        "-XX:+UseCompactObjectHeaders",
+        *opts,
+        "-jar",
+        "/usr/share/dmp.jar",
+    ] or env != ["JAVA_OPTS=" + " ".join(opts)]:
+        raise RuntimeError("Unexpected Camel JVM options")
+
+
 def main(out, case, mode):
     from run import compose, monitor
 
     queued = mode == "queued"
     count = 1 if case == "hot" else COUNT
     capacity = hot.CAPACITY if case == "hot" else CAPACITY
-    service = {"camel": "camel", "serial": "repository"}.get(mode, "datalink")
+    service = {"camel": "camel", "camel4096": "camel", "serial": "repository"}.get(
+        mode, "datalink"
+    )
     config = Path("datalink.yaml")
     if queued:
         entries = "".join(
@@ -124,6 +160,8 @@ def main(out, case, mode):
     ):
         raise RuntimeError("DataLink image mismatch")
     (out / "running.txt").write_text(f"{service} {image}\n")
+    if service == "camel":
+        check_camel(container, mode, out)
     rows, samples = [], []
     stop = threading.Event()
 

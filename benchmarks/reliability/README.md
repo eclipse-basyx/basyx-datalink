@@ -123,15 +123,23 @@ its running image ID in `running.txt`. It records the measured
 service's image ID there for the other controls too.
 
 ```sh
-for path in serial latest camel queued queued queued; do
-    benchmarks/reliability/run.sh hot "$path" 10000 || echo "Inspect $path summary"
+for mode in serial latest queued queued queued camel camel4096 camel camel4096 camel camel4096; do
+    benchmarks/reliability/run.sh hot "$mode" 10000 || echo "Inspect $mode summary"
 done
 ```
 
 After a canary and idle sampling, the MQTT driver sends 60,000 unique
 256-byte values at 1 ms intervals over QoS 1. Latest and queued use the
 same limit. The queue holds 4,096 updates including active work. Camel
-uses the suite's AIMC and polling settings. The serial control bypasses
+uses the suite's AIMC and polling settings. The default `camel` run
+leaves [FanIn](https://github.com/AAU-AASPIRE/aas-camel-dmp/blob/67d26f89aecb49f4680a5a35fadd1af8502724a7/dmp.core/src/main/java/dk/aau/smartproductionlab/dmp/core/configuration/route/pipeline/FanIn.java#L76)
+at 1,024 pending evaluations. The `camel4096` run adds
+`-Ddmp.pendingEvaluations=4096` and keeps the 1 GiB heap and compact
+headers. Check `jvm.txt` for the running options. Camel counts waiting
+evaluations and merges an overflow into the newest waiting item.
+DataLink counts active work too and drops the incoming update on overflow.
+
+The serial control bypasses
 MQTT and sends one PATCH at a time through the same observer on a
 persistent connection. Its CPU and memory samples cover the repository.
 It reports dispatch lag including time blocked on the previous PATCH.
@@ -147,7 +155,7 @@ checked independently. An unsuccessful attempt fails the run even
 if a retry succeeds. A
 publish error, missing reference delivery, disconnect or excessive lag
 makes the result inconclusive under the input checks above. Keep these
-runs and repeat until there are at least three valid ordered runs.
+runs and repeat until there are three valid runs for each ordered and Camel setting.
 
 In `events.jsonl`, inputs contain dispatch and reference times indexed
 by sequence, with zero for a missing reference. Each response records
