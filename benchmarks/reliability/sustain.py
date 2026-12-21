@@ -40,7 +40,8 @@ def payload(seq, at):
 
 
 class Trial:
-    def __init__(self, seconds):
+    def __init__(self, seconds, outage=None):
+        self.outage = outage
         self.sent = array("q", [0]) * (COUNT * seconds)
         self.confirmed = bytearray(len(self.sent))
         self.failed = self.repeated = self.late = self.tail = self.foreign = 0
@@ -49,27 +50,32 @@ class Trial:
         self.start = now() + NS // 5
         self.end = self.start + seconds * NS
 
+    def record(self, w):
+        seq = int(w["Value"].split("|")[0])
+        if not (
+            0 <= seq < len(self.sent)
+            and self.sent[seq]
+            and w["Path"] == PATHS[seq % COUNT]
+            and w["Value"] == json.loads(payload(seq, self.sent[seq]))["value"]
+        ):
+            if self.outage:
+                self.outage.record(w)
+            else:
+                self.foreign += 1
+        elif not 200 <= w["Status"] < 300:
+            self.failed += 1
+        elif self.confirmed[seq]:
+            self.repeated += 1
+        else:
+            self.confirmed[seq] = 1
+            if w["At"] > self.end + NS:
+                self.tail += 1
+            elif w["At"] > self.end:
+                self.late += 1
+
     def observe(self):
         for w in collect():
-            if not 200 <= w["Status"] < 300:
-                self.failed += 1
-                continue
-            seq = int(w["Value"].split("|")[0])
-            if not (
-                0 <= seq < len(self.sent)
-                and self.sent[seq]
-                and w["Path"] == PATHS[seq % COUNT]
-                and w["Value"] == json.loads(payload(seq, self.sent[seq]))["value"]
-            ):
-                self.foreign += 1
-            elif self.confirmed[seq]:
-                self.repeated += 1
-            else:
-                self.confirmed[seq] = 1
-                if w["At"] > self.end + NS:
-                    self.tail += 1
-                elif w["At"] > self.end:
-                    self.late += 1
+            self.record(w)
         return metrics()
 
     def sample(self, stop):
@@ -95,7 +101,12 @@ class Trial:
             self.lag += at - deadline > NS // 50
             self.maxlag = max(self.maxlag, at - deadline)
             topic, data = model.topic(seq % COUNT), payload(seq, at)
-            batch.append((topic, data, at, pub.send(topic, data)))
+            try:
+                info = pub.send(topic, data)
+            except RuntimeError as err:
+                emit("input_error", sent=seq, scheduled=len(self.sent), error=str(err))
+                raise
+            batch.append((topic, data, at, info))
             if len(batch) == COUNT:
                 self.receipts(pub, previous)
                 previous, batch = batch, []
@@ -156,9 +167,9 @@ class Trial:
             time.sleep(0.5)
 
 
-def exercise(pub, seconds):
+def exercise(pub, seconds, outage=None):
     stop = Event()
-    trial = Trial(seconds)
+    trial = Trial(seconds, outage)
     with ThreadPoolExecutor(1) as pool:
         sampler = pool.submit(trial.sample, stop)
         try:
@@ -179,7 +190,7 @@ def main(case):
     if not load.warm():
         raise RuntimeError("canary failed")
     pub = load.pub
-    restored = None
+    restored = outage = None
     if case in ("mosquitto", "repository"):
         emit("interrupt")
         input()  # service stopped
@@ -223,9 +234,9 @@ def main(case):
             time.sleep(1)
         if case == "repository":
             outage.observe()
-            emit("outage", missed=outage.confirmed.count(0), after_grace=outage.tail)
+
     metrics()
-    trial = exercise(pub, 3600 if case == "hour" else 3 if restored else 10)
+    trial = exercise(pub, 3600 if case == "hour" else 3 if restored else 10, outage)
     deadline = (restored or trial.end) + 60 * NS
     while True:
         state = trial.observe()
@@ -235,6 +246,15 @@ def main(case):
     correct = trial.verify(deadline)
     elapsed = now() - restored if restored else None
     trial.observe()
+    if outage:
+        emit(
+            "outage",
+            missed=outage.confirmed.count(0),
+            after_grace=outage.tail,
+            failed=outage.failed,
+            repeated=outage.repeated,
+            foreign=outage.foreign,
+        )
     trial.report(pub)
     pub.close()
     emit("final", correct=correct, recovery_ns=elapsed)

@@ -27,6 +27,8 @@ class Reporting(unittest.TestCase):
                     "at": at * NS,
                     "writes_pending": pending,
                     "queue_pending": 0,
+                    "queue_oldest_seconds": 0,
+                    "writes_oldest_seconds": at,
                     "queue_overflows_total": 0,
                 }
             )
@@ -41,6 +43,7 @@ class Reporting(unittest.TestCase):
         self.assertEqual(report()["result"], "pass")
         self.assertEqual(report()["investigate"], ["working", "pending"])
         self.assertEqual(report()["windows"][1]["cpu"], 0.5)
+        self.assertEqual(report()["windows"][1]["writer_age_s"], 3001)
         rows[0]["success"] -= 1
         self.assertEqual(report()["first_unmet"], "delivery")
         rows[0]["valid"] = False

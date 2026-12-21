@@ -190,9 +190,8 @@ func failoverTest(t *testing.T, loaded bool) {
 		}
 	}
 	// arrived waits until every output has the value.
-	arrived := func(t *testing.T, value string, within time.Duration) {
+	arrived := func(t *testing.T, value string, deadline time.Time) {
 		t.Helper()
-		deadline := time.Now().Add(within)
 		for {
 			sm := getJSON(t, http.DefaultClient, st.url, failover)
 			var missing []string
@@ -206,7 +205,7 @@ func failoverTest(t *testing.T, loaded bool) {
 				return
 			}
 			if time.Now().After(deadline) {
-				t.Fatalf("%v did not get %q within %s", missing, value, within)
+				t.Fatalf("missed deadline %s for %q, missing %v", deadline, value, missing)
 			}
 			time.Sleep(500 * time.Millisecond)
 		}
@@ -223,7 +222,7 @@ func failoverTest(t *testing.T, loaded bool) {
 	kubectl(t, nil, "-n", ns, "rollout", "status", "deployment/datalink", "--timeout=3m")
 
 	set(t, "a")
-	arrived(t, "a", time.Minute)
+	arrived(t, "a", time.Now().Add(time.Minute))
 	// owners gives the AIMC plans each replica runs now, from its log.
 	owners := func(t *testing.T) map[string][]string {
 		t.Helper()
@@ -279,12 +278,12 @@ func failoverTest(t *testing.T, loaded bool) {
 	}
 	// movedFrom waits until another replica than the pod runs the mapping
 	// that writes to the device.
-	movedFrom := func(t *testing.T, pod string) {
+	movedFrom := func(t *testing.T, pod string, start, deadline time.Time) {
 		t.Helper()
-		deadline := time.Now().Add(time.Minute)
 		for {
 			for other, plans := range owners(t) {
-				if other != pod && slices.Contains(plans, writePlan) {
+				if other != pod && slices.Contains(plans, writePlan) && !time.Now().After(deadline) {
+					t.Logf("observed new owner after %s", time.Since(start).Round(time.Millisecond))
 					return
 				}
 			}
@@ -312,9 +311,10 @@ func failoverTest(t *testing.T, loaded bool) {
 			time.Sleep(200 * time.Millisecond)
 		}
 		set(t, "b")
-		arrived(t, "b", 20*time.Second-time.Since(start))
+		takeover := start.Add(20 * time.Second)
+		arrived(t, "b", takeover)
 		t.Logf("all values arrived %s after the stop", time.Since(start).Round(time.Second))
-		movedFrom(t, pod)
+		movedFrom(t, pod, start, takeover)
 		written(t, "2", 20*time.Second)
 	})
 
@@ -329,7 +329,7 @@ func failoverTest(t *testing.T, loaded bool) {
 			time.Sleep(time.Second)
 		}
 		set(t, "c")
-		arrived(t, "c", time.Minute)
+		arrived(t, "c", time.Now().Add(time.Minute))
 		written(t, "3", 20*time.Second)
 		pod := victim(t)
 		// SIGSTOP on the node: the replica neither renews nor deletes its
@@ -343,9 +343,10 @@ func failoverTest(t *testing.T, loaded bool) {
 		docker(t, "exec", node, "kill", "-STOP", pid)
 		load(t, "during-freeze", 18)
 		set(t, "d")
-		arrived(t, "d", 45*time.Second-time.Since(start))
+		takeover := start.Add(45 * time.Second)
+		arrived(t, "d", takeover)
 		t.Logf("all values arrived %s after the freeze", time.Since(start).Round(time.Second))
-		movedFrom(t, pod)
+		movedFrom(t, pod, start, takeover)
 		written(t, "4", 20*time.Second)
 		deadline = time.Now().Add(time.Minute)
 		for slices.Contains(leases(t), "datalink."+pod) {

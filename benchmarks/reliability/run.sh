@@ -44,6 +44,7 @@ YAML
 trap 'docker compose down -v' EXIT
 trap 'exit 1' INT TERM
 docker compose build driver aas-env
+docker compose run --rm -T --no-deps --entrypoint python driver /bench/driver_checks.py
 docker compose config --images >>"$out/versions.txt"
 docker image inspect "$COMPOSE_PROJECT_NAME:mapper" --format '{{.Id}}' >>"$out/versions.txt"
 python3 control.py "$out" "$1" "${2:-latest}"

@@ -37,6 +37,12 @@ def summarize(rows, samples, restarts, case, queued, limit):
                     / (data[-1]["at"] - data[0]["at"]),
                     "pending": mean(s["writes_pending"] for s in window(metrics)),
                     "queued": mean(s["queue_pending"] for s in window(metrics)),
+                    "writer_age_s": mean(
+                        s["writes_oldest_seconds"] for s in window(metrics)
+                    ),
+                    "queue_age_s": mean(
+                        s["queue_oldest_seconds"] for s in window(metrics)
+                    ),
                 }
             )
     alerts = []
@@ -63,7 +69,7 @@ def summarize(rows, samples, restarts, case, queued, limit):
             or limit == 50
             or trial["success"] * 1000 >= trial["scheduled"] * 999,
         ),
-        ("foreign responses", not trial["foreign"]),
+        ("foreign responses", not any(r.get("foreign", 0) for r in rows)),
     ]
     first = next((name for name, ok in checks if not ok), None)
     return {
@@ -140,13 +146,13 @@ def main(out, case, mode):
                         "mosquitto",
                         "repository",
                     ):
-                        compose("stop", case)
+                        service = compose("ps", "-q", case)
+                        subprocess.check_call(["docker", "stop", service])
                         print("down", file=proc.stdin, flush=True)
                         time.sleep(30)
-                        compose("start", case)
+                        subprocess.check_call(["docker", "start", service])
                         print("up", file=proc.stdin, flush=True)
-                if proc.wait():
-                    raise RuntimeError("driver failed")
+                status = proc.wait()
         finally:
             stop.set()
             stats.result()
@@ -155,13 +161,34 @@ def main(out, case, mode):
             ["docker", "inspect", "-f", "{{.RestartCount}}", container]
         )
     )
-    result = summarize(
-        rows, samples, restarts, case, queued, int(os.environ["WRITE_LIMIT"])
-    )
+    if status:
+        failure = next((r for r in rows if r["kind"] == "input_error"), None)
+        result = {
+            "case": case,
+            "restarts": restarts,
+            "exit": status,
+            "result": "inconclusive" if failure else "fail",
+            "first_unmet": "driver" if failure else "driver process",
+            "input_error": failure,
+        }
+    else:
+        result = summarize(
+            rows, samples, restarts, case, queued, int(os.environ["WRITE_LIMIT"])
+        )
     print(json.dumps(result, indent=2))
     (out / "summary.json").write_text(json.dumps(result, indent=2) + "\n")
     return int(result["result"] != "pass")
 
 
 if __name__ == "__main__":
-    sys.exit(main(Path(sys.argv[1]), *sys.argv[2:]))
+    out = Path(sys.argv[1])
+    try:
+        sys.exit(main(out, *sys.argv[2:]))
+    except Exception as exc:
+        (out / "summary.json").write_text(
+            json.dumps(
+                {"result": "fail", "first_unmet": "controller", "error": str(exc)}
+            )
+            + "\n"
+        )
+        raise
