@@ -30,6 +30,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/eclipse-aascw/aas-core3.2-golang/types"
+	"github.com/eclipse-basyx/basyx-datalink/internal/writer"
 	collectortrace "go.opentelemetry.io/proto/otlp/collector/trace/v1"
 	"google.golang.org/protobuf/proto"
 
@@ -501,7 +503,8 @@ func TestServeMetrics(t *testing.T) {
 	plans := func() []runtime.Status {
 		return []runtime.Status{{State: "running"}, {State: "running"}, {State: "failing"}}
 	}
-	addr, stop, err := serveMetrics("127.0.0.1:0", plans, log)
+	w := writer.New(aasclient.Repository{}, 50, log)
+	addr, stop, err := serveMetrics("127.0.0.1:0", plans, w, log)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -516,6 +519,15 @@ func TestServeMetrics(t *testing.T) {
 	}
 	defer unsubscribe()
 
+	for i := range 1000 {
+		id := fmt.Sprintf("urn:aimc#%d", i)
+		p := plan.Plan{ID: id, Fingerprint: id, Sinks: []plan.Sink{{ID: id, Path: id, Submodel: "urn:sm", ValueType: types.DataTypeDefXSDString}}}
+		for _, v := range []string{id, id, "new" + id} {
+			if err := w.Write(t.Context(), &p, map[string]any{id: v}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
 	resp, err := http.Get("http://" + addr + "/metrics")
 	if err != nil {
 		t.Fatal(err)
@@ -523,9 +535,16 @@ func TestServeMetrics(t *testing.T) {
 	body, _ := io.ReadAll(resp.Body)
 	_ = resp.Body.Close()
 	for _, want := range []string{`datalink_plans{state="running"} 2`, `datalink_plans{state="failing"} 1`, `datalink_plans{state="degraded"} 0`,
-		`datalink_connections{protocol="mqtt"} 1`, "go_goroutines "} {
+		`datalink_connections{protocol="mqtt"} 1`, "go_goroutines ", "datalink_writes_pending 1000", "datalink_writes_oldest_seconds ", "datalink_sink_replaced_total ", "datalink_sink_unchanged_total "} {
 		if resp.StatusCode != http.StatusOK || !strings.Contains(string(body), want) {
 			t.Errorf("%s: no %s in\n%s", resp.Status, want, body)
+		}
+	}
+	for _, line := range strings.Split(string(body), "\n") {
+		if strings.HasPrefix(line, "datalink_sink_") || strings.HasPrefix(line, "datalink_writes_") && !strings.HasPrefix(line, "datalink_writes_total") {
+			if strings.Contains(line, "{") {
+				t.Fatalf("unexpected series labels: %s", line)
+			}
 		}
 	}
 	if strings.Contains(string(body), "otel_scope_name") {
