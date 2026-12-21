@@ -116,6 +116,7 @@ only `TestFailover`.
 
 ## One Property at 1,000 updates per second
 
+See the [ordered and Camel trials](results/hot/README.md).
 Use a fresh stack for each run. These commands use the [merged Go
 fixture](https://github.com/eclipse-basyx/basyx-datalink/tree/0c7509e9b6c396a5b7ff89d65ab33e7f60bfe1fd/benchmarks).
 The runner builds the mapper from the local checkout and verifies
