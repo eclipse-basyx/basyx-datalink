@@ -13,6 +13,8 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from statistics import mean
 
+import hot
+
 NS = 10**9
 COUNT = 1000
 CAPACITY = 8
@@ -93,11 +95,14 @@ def main(out, case, mode):
     from run import compose, monitor
 
     queued = mode == "queued"
+    count = 1 if case == "hot" else COUNT
+    capacity = hot.CAPACITY if case == "hot" else CAPACITY
+    service = {"camel": "camel", "serial": "repository"}.get(mode, "datalink")
     config = Path("datalink.yaml")
     if queued:
         entries = "".join(
-            f'      "urn:dmp-eval:aas-property:submodel:AIMC#{i}": {CAPACITY}\n'
-            for i in range(COUNT)
+            f'      "urn:dmp-eval:aas-property:submodel:AIMC#{i}": {capacity}\n'
+            for i in range(count)
         )
         config.write_text(
             config.read_text().replace(
@@ -106,9 +111,19 @@ def main(out, case, mode):
         )
     (out / "datalink.yaml").write_text(config.read_text())
     compose("up", "-d", "aas-env")
-    compose("run", "--rm", "-T", "driver", "setup", "mqtt", str(COUNT))
-    compose("up", "-d", "datalink")
-    container = compose("ps", "-q", "datalink")
+    compose("run", "--rm", "-T", "driver", "setup", "mqtt", str(count))
+    if mode != "serial":
+        compose("up", "-d", service)
+    container = compose("ps", "-q", service)
+    image = subprocess.check_output(
+        ["docker", "inspect", "-f", "{{.Image}}", container], text=True
+    ).strip()
+    if (
+        service == "datalink"
+        and image != (out / "versions.txt").read_text().splitlines()[-1]
+    ):
+        raise RuntimeError("DataLink image mismatch")
+    (out / "running.txt").write_text(f"{service} {image}\n")
     rows, samples = [], []
     stop = threading.Event()
 
@@ -129,8 +144,8 @@ def main(out, case, mode):
                 "--entrypoint",
                 "python",
                 "driver",
-                "/bench/sustain.py",
-                case,
+                "/bench/hot.py" if case == "hot" else "/bench/sustain.py",
+                mode if case == "hot" else case,
             ]
             with (
                 subprocess.Popen(
@@ -171,6 +186,8 @@ def main(out, case, mode):
             "first_unmet": "driver" if failure else "driver process",
             "input_error": failure,
         }
+    elif case == "hot":
+        result = hot.summarize(rows, samples, restarts, mode)
     else:
         result = summarize(
             rows, samples, restarts, case, queued, int(os.environ["WRITE_LIMIT"])
