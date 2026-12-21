@@ -75,6 +75,9 @@ per-mapping bound with a paused sink.
 
 ## Evidence
 
+See the [measured results and raw samples](results/README.md) for the
+hour, smoke tests, outages and replica handoff.
+
 * `versions.txt` and `datalink.yaml` identify the checkout, image, mode,
   limit, dependencies and mapper settings.
 * `events.jsonl` contains the driver checks, observer outcomes and
