@@ -879,7 +879,7 @@ func (s *Supervisor) Status() []Status {
 			}
 		}
 		// Writes fail apart from the evaluation, in the writer.
-		if st.State == "running" || st.State == "degraded" || st.State == "starting" && r.plan.QueueCapacity > 0 {
+		if st.State == "running" || st.State == "degraded" || st.Queued > 0 {
 			if sink, since, err := sinks.Failure(&r.plan); sink != "" {
 				st.State, st.Since, st.Error, st.Source, st.Sink = "failing", since, short(err), "", sink
 			}

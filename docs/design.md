@@ -1768,8 +1768,10 @@ Studio's ADR 0055 keeps live device access out of Studio.
   ```
 
   For a single source and sink sending distinct values, compare successful
-  reads with successful writes after drain. Subtract both replacement
-  counts. Check errors and retries before attributing any remaining gap.
+  reads with successful writes after drain. With no errors or empty
+  updates, subtract both replacement counts and
+  `datalink_queue_overflows_total` from the gap. Failed or empty source
+  updates can also overflow. Check errors and retries separately.
   Messages sent but never delivered to the runner are a separate gap.
 * Traces, with OpenTelemetry over OTLP/HTTP to `traces.endpoint`, the
   collector's URL for traces, used as it is:

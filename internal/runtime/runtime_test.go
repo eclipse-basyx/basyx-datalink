@@ -522,6 +522,36 @@ func TestOrderedDelivery(t *testing.T) {
 	})
 }
 
+func TestOrderedRetryAfterConversionError(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		repo := &pausedRepository{gate: make(chan struct{})}
+		close(repo.gate)
+		w := writer.New(repo, 50, quiet)
+		go w.Run(t.Context())
+		src := &fakeSources{}
+		s := NewSupervisor(src, w, quiet)
+		defer s.StopAll()
+		s.Apply(t.Context(), []plan.Plan{{ID: "urn:aimc#0", Fingerprint: "fp", QueueCapacity: 1, Sources: []plan.Source{{ID: "x"}}, Sinks: []plan.Sink{{ID: "x", ValueType: types.DataTypeDefXSDByte}}}})
+		synctest.Wait()
+		src.push(300.0)
+		synctest.Wait()
+		if st := s.Status()[0]; st.State != "failing" || !strings.Contains(st.Error, "does not fit") {
+			t.Fatal(st)
+		}
+		src.push(1.0)
+		time.Sleep(100 * time.Millisecond)
+		synctest.Wait()
+		if st := s.Status()[0]; st.Sink != "x" || st.Error != "temporary outage" {
+			t.Fatal(st)
+		}
+		time.Sleep(2 * time.Second)
+		synctest.Wait()
+		if st := s.Status()[0]; st.State != "running" || st.Error != "" {
+			t.Fatal(st)
+		}
+	})
+}
+
 func TestOverflowInvalidatesSource(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		sinks := newSinks()
