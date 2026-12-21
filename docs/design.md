@@ -72,7 +72,7 @@ Goals after the MVP:
 
 Non-goals (in line with #1):
 
-* Stateful transformations, and buffering for high load.
+* Stateful transformations and durable replay.
 * AID 1.0 and 1.1, AIMC 1.0. Studio converts AIMC 1.0 to 2.0.
 * A UI. BaSyx Studio is the UI.
 * Protocols beyond HTTP, MTConnect, MQTT, Modbus TCP, OPC UA, CAN, EtherNet/IP, Siemens S7, BACnet/IP, SNMP and IO-Link
@@ -177,6 +177,9 @@ aas:
       # resource: urn:basyx:aas                # ADFS (RFC 8707)
   writes:
     maxPerSecond: 50
+    # Optional FIFO capacity by mapping ID, only for AAS Property sinks
+    # queues:
+    #   "urn:example:sm:pm-200:aimc#1": 512
 
 polling:
   default: 10s     # when neither the source nor the mapping sets one
@@ -755,7 +758,7 @@ transformations of Studio's demo do, the runner reports no error and writes
 nothing until every source has a fresh value, as if it had waited for them.
 Every other error, such as the time limit, an unknown `SinkId` or a value
 that does not fit its sink, makes the plan failing. Evaluations of one plan
-never overlap. Values that arrive during an evaluation are folded into one
+never overlap. By default, values that arrive during an evaluation are folded into one
 next evaluation with the newest value of each source, so a fast source can
 not build up a queue.
 
@@ -1058,6 +1061,45 @@ takes the value of a whole submodel, and whether servers treat a partial
 value as a partial update is not settled. The writer therefore coalesces
 rather than batches, and we revisit this once BaSyx Go's behaviour for
 partial submodel values is checked.
+
+### Ordered delivery to AAS Properties
+
+By default, the runner keeps the latest update per source and the writer
+keeps one waiting value per sink in addition to the active PATCH. This
+suits current state. To retain intermediate changes, set a positive
+capacity in `aas.writes.queues` for the mapping ID shown by
+`GET /mappings`. The index after `#` starts at zero. Review these entries
+when reordering an AIMC, since they follow positions. Device commands
+keep their existing delivery rules.
+
+Each selected mapping admits up to that many source updates in arrival
+order across its sources, including the update being evaluated or written.
+An update may produce several Properties. The runner waits for all its
+writes before starting the next update. Other mappings and the shared MQTT
+connection can continue. Unchanged values still skip PATCH. A transient
+failure holds the head through the usual retries. A permanent refusal ends
+that attempt and the mapping can advance. Evaluation and conversion errors
+are reported as usual. This orders one mapping's writes, with no transaction
+across Properties or ordering between mappings. A lost response can cause
+a repeated PATCH.
+
+A full queue drops the incoming update and increments
+`datalink_queue_overflows_total`. Size capacity for the peak input rate
+times the stall duration to absorb, allowing for the active update. Memory
+also depends on payload size. Stopping, reconfiguring or handing off a
+plan discards queued updates. A PATCH already sent may complete. There is
+no replay after restart. A source transport can still lose samples before
+delivery to the runner.
+
+For each server, sum the changed Properties per second across mappings
+and leave room for retries. For example, 100 mappings each changing one
+Property twice per second need at least 200 PATCH/s. The default 50/s
+cannot keep up. Set `aas.writes.maxPerSecond` above the expected total
+(up to 10,000) only if the server can sustain it. Each replica has a single
+writer and shares that limit across all its servers. PATCH latency also
+limits throughput. A rising `rate(datalink_writes_delayed_total[1m])`
+alongside backlog indicates the limit is binding. Check response times
+and failures if backlog grows without delays.
 
 ## Reconfiguration
 
@@ -1696,6 +1738,11 @@ Studio's ADR 0055 keeps live device access out of Studio.
     including the active write while it waits for a tick or a response.
     `datalink_writes_oldest_seconds` measures seconds since the oldest
     entered the writer, including backoff. Both gauges read zero when empty.
+  * `datalink_queue_pending` and `datalink_queue_oldest_seconds` count
+    admitted source updates in ordered mappings and the age of the oldest.
+    They include active updates, so do not add them to the writer gauges.
+    `datalink_queue_overflows_total` counts incoming updates dropped at capacity.
+    Evaluation duration for these mappings includes waiting for the writer.
   * `datalink_connections{protocol}`, the MQTT, Modbus, EtherNet/IP, S7 and OPC UA
     connections DataLink holds. MQTT connections and unsecured OPC UA
     sessions reconnect on their own and count while they do, so a broker
