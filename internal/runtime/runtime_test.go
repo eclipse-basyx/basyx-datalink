@@ -800,3 +800,20 @@ func TestReadEvents(t *testing.T) {
 		t.Errorf("read events %v, want %v", got, want)
 	}
 }
+
+func TestSourceReplacementSeries(t *testing.T) {
+	telemetrytest.Start()
+	InitMetrics(t.Context())
+	const name = "datalink.source.replaced"
+	before := telemetrytest.UnlabelledCounter(t, name)
+	for i := range 1000 {
+		id := fmt.Sprintf("urn:aimc#%d", i)
+		p := plan.Plan{ID: id, Fingerprint: id, Sources: []plan.Source{{ID: id, Device: &aid.Property{Binding: aid.BindingMQTT, Base: "mqtt://broker:1883", Href: id}}}, Sinks: []plan.Sink{{ID: id, Path: id}}}
+		r := Start(t.Context(), p, &fakeSources{}, newSinks(), quiet)
+		r.send(update{source: id, value: id}, update{source: id, value: "new" + id})
+		r.Stop()
+	}
+	if got := telemetrytest.UnlabelledCounter(t, name) - before; got != 1000 {
+		t.Fatalf("got %d replacements", got)
+	}
+}
