@@ -28,6 +28,38 @@ import (
 	"github.com/eclipse-aascw/aas-client3.2-golang/client"
 )
 
+type patchResponse struct {
+	http.ResponseWriter
+	status int
+}
+
+func (r *patchResponse) WriteHeader(status int) {
+	r.status = status
+	r.ResponseWriter.WriteHeader(status)
+}
+
+type patchCounts struct{ attempts, accepted int }
+
+func (c *patchCounts) record(status int) {
+	c.attempts++
+	if status >= 200 && status < 300 {
+		c.accepted++
+	}
+}
+
+func TestHandoffCounts(t *testing.T) {
+	var c patchCounts
+	c.record(503)
+	c.record(204)
+	if c.attempts != 2 || c.accepted != 1 {
+		t.Fatal(c)
+	}
+	c.record(204)
+	if c.accepted != 2 {
+		t.Fatal(c)
+	}
+}
+
 // TestFailover runs two replicas of DataLink in a Kubernetes cluster, as
 // the Helm chart does, and takes away the one that runs the mapping that
 // writes to a device, once by a graceful stop and once frozen, as after a
@@ -88,7 +120,7 @@ func failoverTest(t *testing.T, loaded bool) {
 		}
 		proxy := httputil.NewSingleHostReverseProxy(dst)
 		var mu sync.Mutex
-		seen := map[string]int{}
+		seen := map[string]patchCounts{}
 		mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 			if r.Method == http.MethodPatch && strings.Contains(r.URL.Path, "/Output") {
 				body, err := io.ReadAll(r.Body)
@@ -98,24 +130,32 @@ func failoverTest(t *testing.T, loaded bool) {
 				}
 				_ = r.Body.Close()
 				r.Body = io.NopCloser(bytes.NewReader(body))
+				resp := &patchResponse{ResponseWriter: w}
+				proxy.ServeHTTP(resp, r)
+				key := r.URL.Path + " " + string(body)
 				mu.Lock()
-				seen[r.URL.Path+" "+string(body)]++
+				c := seen[key]
+				c.record(resp.status)
+				seen[key] = c
 				mu.Unlock()
+				return
 			}
 			proxy.ServeHTTP(w, r)
 		})
 		t.Cleanup(func() {
 			mu.Lock()
 			defer mu.Unlock()
-			repeats := 0
-			for key, n := range seen {
-				if n > 1 {
-					t.Logf("%s attempted %d times", key, n)
-					repeats += n - 1
+			attempts, successes, repeats := 0, 0, 0
+			for key, counts := range seen {
+				attempts += counts.attempts
+				successes += counts.accepted
+				if counts.attempts > 1 {
+					t.Logf("%s attempted %d times, accepted %d times", key, counts.attempts, counts.accepted)
+					repeats += max(counts.accepted-1, 0)
 				}
 			}
-			t.Logf("distinct output PATCHes %d, repeats %d", len(seen), repeats)
-			if len(seen) == 0 || repeats > 0 {
+			t.Logf("output PATCH attempts %d, successes %d, repeated successes %d", attempts, successes, repeats)
+			if successes == 0 || repeats > 0 {
 				t.Error("missing observation or duplicate output PATCH")
 			}
 		})

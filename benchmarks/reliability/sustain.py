@@ -44,6 +44,7 @@ class Trial:
         self.outage = outage
         self.sent = array("q", [0]) * (COUNT * seconds)
         self.confirmed = bytearray(len(self.sent))
+        self.ack = {} if seconds == 30 else None
         self.failed = self.repeated = self.late = self.tail = self.foreign = 0
         self.unsent = self.gaps = self.slow = self.lag = self.maxlag = 0
         self.last = 0
@@ -68,10 +69,23 @@ class Trial:
             self.repeated += 1
         else:
             self.confirmed[seq] = 1
+            if self.ack is not None:
+                self.ack[seq] = w["At"]
             if w["At"] > self.end + NS:
                 self.tail += 1
             elif w["At"] > self.end:
                 self.late += 1
+
+    def at_restore(self, restored):
+        during = [i for i, at in enumerate(self.sent) if 0 < at < restored]
+        return {
+            "restored": restored,
+            "sent_before_restore": len(during),
+            "missing_at_restore": sum(
+                i not in self.ack or self.ack[i] >= restored for i in during
+            ),
+            "still_missing": sum(i not in self.ack for i in during),
+        }
 
     def observe(self):
         for w in collect():
@@ -92,7 +106,7 @@ class Trial:
                 self.slow += arrival - at > NS // 50
                 self.last = max(self.last, arrival)
 
-    def send(self, pub):
+    def send(self, pub, sampler):
         batch, previous = [], []
         for seq in range(len(self.sent)):
             deadline = self.start + seq * NS // COUNT
@@ -108,6 +122,8 @@ class Trial:
                 raise
             batch.append((topic, data, at, info))
             if len(batch) == COUNT:
+                if sampler.done():
+                    sampler.result()
                 self.receipts(pub, previous)
                 previous, batch = batch, []
         pause(self.end + NS)
@@ -173,7 +189,7 @@ def exercise(pub, seconds, outage=None):
     with ThreadPoolExecutor(1) as pool:
         sampler = pool.submit(trial.sample, stop)
         try:
-            trial.send(pub)
+            trial.send(pub, sampler)
         finally:
             stop.set()
             sampler.result()
@@ -249,7 +265,7 @@ def main(case):
     if outage:
         emit(
             "outage",
-            missed=outage.confirmed.count(0),
+            **outage.at_restore(restored),
             after_grace=outage.tail,
             failed=outage.failed,
             repeated=outage.repeated,

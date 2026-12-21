@@ -66,7 +66,7 @@ done
 For a broker outage the driver counts scheduled slots with a disconnected
 publisher, without replaying buffered driver messages. During a repository
 outage the driver continues publishing and records both the initial gap
-and the gap after retries. Recovery starts when Compose starts the
+at the restore timestamp and the gap after retries. Recovery starts when Compose starts the
 service. The driver allows time for resubscription or backlog drain,
 sends three fresh rounds to all mappings, then checks the final values
 within the same 60-second budget. The driver checks the sampled aggregate
@@ -92,7 +92,7 @@ per-mapping bound with a paused sink.
 The separate kind test extends the existing integration fixture with
 20 changing AAS inputs at two rounds per second before and during a
 stop or freeze. It uses that fixture's BaSyx Go 1.1.6 and PostgreSQL 18.
-A proxy counts repeated output PATCH attempts by path and value. The
+A proxy counts attempts and repeated 2xx responses by path and value. The
 test also checks final values, the device command history and the
 existing 20-second stop and 45-second freeze bounds. Use a disposable
 kind cluster with the mapper image loaded. Keep the verbose test log.
