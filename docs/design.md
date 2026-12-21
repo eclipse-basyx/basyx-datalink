@@ -1042,7 +1042,7 @@ The writer:
 * keeps at most one pending value per sink. When the AAS server is slower
   than the sources, older pending values are replaced by newer ones instead
   of queueing up,
-* limits the writes per AAS server to `aas.writes.maxPerSecond`,
+* limits writes across all AAS servers on this replica to `aas.writes.maxPerSecond`,
 * holds a sink back after a failed write, with backoff from one second to
   30 seconds that only a successful write resets, so newer values do not
   undo it,
@@ -1094,12 +1094,12 @@ plan discards queued updates. A PATCH already sent may complete. There is
 no replay after restart. A source transport can still lose samples before
 delivery to the runner.
 
-For each server, sum the changed Properties per second across mappings
-and leave room for retries. For example, 100 mappings each changing one
+Sum the changed Properties per second across all mappings and AAS
+servers on each replica and leave room for retries. Check each server’s
+capacity separately. For example, 100 mappings each changing one
 Property twice per second need at least 200 PATCH/s. The default 50/s
 cannot keep up. Set `aas.writes.maxPerSecond` above the expected total
-(up to 10,000) only if the server can sustain it. Each replica has a single
-writer and shares that limit across all its servers. PATCH latency also
+(up to 10,000) only if the servers can sustain their respective shares. PATCH latency also
 limits throughput. A rising `rate(datalink_writes_delayed_total[1m])`
 alongside backlog indicates the limit is binding. Check response times
 and failures if backlog grows without delays.

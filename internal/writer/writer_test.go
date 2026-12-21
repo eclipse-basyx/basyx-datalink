@@ -589,3 +589,33 @@ func TestWroteToWriteDuringRestart(t *testing.T) {
 		t.Errorf("3 is no longer in the AAS, but WroteTo says DataLink wrote it")
 	}
 }
+
+func TestOrderedWriteWaitsForEverySink(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := newWriter(&recorder{})
+		w.backoff = time.Second
+		var calls []string
+		w.patch = func(_ context.Context, s plan.Sink, _ types.IProperty) error {
+			calls = append(calls, s.ID)
+			if len(calls) == 2 {
+				return errors.New("temporary outage")
+			}
+			return nil
+		}
+		go w.Run(t.Context())
+		one := *p
+		one.Sinks, one.QueueCapacity = []plan.Sink{sink, other}, 2
+		done := make(chan error, 1)
+		go func() { done <- w.Write(t.Context(), &one, map[string]any{"power": 1.0, "other": 2.0}) }()
+		time.Sleep(500 * time.Millisecond)
+		synctest.Wait()
+		if id, _, err := w.Failure(&one); len(done) != 0 || id != "other" || err == nil {
+			t.Fatalf("during backoff: sink %q, error %v, completions %d", id, err, len(done))
+		}
+		time.Sleep(time.Second)
+		synctest.Wait()
+		if len(done) != 1 || <-done != nil || !slices.Equal(calls, []string{"power", "other", "other"}) {
+			t.Fatalf("after retry: calls %v", calls)
+		}
+	})
+}
