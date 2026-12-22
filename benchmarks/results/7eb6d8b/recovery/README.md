@@ -5,9 +5,14 @@
 
 The [reliability procedure](../../../reliability/README.md) used 1,000
 mappings. The default smoke test capped writes at 50/s. All other runs
-used 10,000/s. Ordered runs used eight slots per mapping. Each directory
-contains the running image ID, build and fixture revisions, configuration,
-summary, driver events and raw resource and metric samples in CSV. Hour-long CSV files are gzip-compressed.
+used 10,000/s. The runs share the [latest configuration](../latest/datalink.yaml)
+or the [ordered configuration](../queued/datalink-mqtt-1000.yaml) with
+eight slots per mapping. Each run records its mode in `queued` and
+its write rate cap in `limit` in `summary.json`.
+
+Each directory also contains the running image ID, build and fixture
+revisions, driver events and raw resource and metric samples in CSV.
+Hour-long CSV files are gzip-compressed.
 
 ## Hour-long runs
 
