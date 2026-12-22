@@ -592,30 +592,30 @@ func TestWroteToWriteDuringRestart(t *testing.T) {
 
 func TestOrderedWriteWaitsForEverySink(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		w := newWriter(&recorder{})
+		r := &recorder{gate: make(chan struct{}), failWith: errors.New("temporary outage")}
+		w := newWriter(r)
 		w.backoff = time.Second
-		var calls []string
-		w.patch = func(_ context.Context, s plan.Sink, _ types.IProperty) error {
-			calls = append(calls, s.ID)
-			if len(calls) == 2 {
-				return errors.New("temporary outage")
-			}
-			return nil
-		}
 		go w.Run(t.Context())
 		one := *p
 		one.Sinks, one.QueueCapacity = []plan.Sink{sink, other}, 2
 		done := make(chan error, 1)
 		go func() { done <- w.Write(t.Context(), &one, map[string]any{"power": 1.0, "other": 2.0}) }()
+		r.gate <- struct{}{} // Let the first sink succeed.
 		time.Sleep(500 * time.Millisecond)
+		synctest.Wait()
+		if r.attempts != 2 || !slices.Equal(r.got(), []string{"urn:sm=1"}) {
+			t.Fatalf("before failure: attempts %d, writes %v", r.attempts, r.got())
+		}
+		r.fail = 1
+		close(r.gate)
 		synctest.Wait()
 		if id, _, err := w.Failure(&one); len(done) != 0 || id != "other" || err == nil {
 			t.Fatalf("during backoff: sink %q, error %v, completions %d", id, err, len(done))
 		}
 		time.Sleep(time.Second)
 		synctest.Wait()
-		if len(done) != 1 || <-done != nil || !slices.Equal(calls, []string{"power", "other", "other"}) {
-			t.Fatalf("after retry: calls %v", calls)
+		if len(done) != 1 || <-done != nil || r.attempts != 3 || !slices.Equal(r.got(), []string{"urn:sm=1", "urn:other=2"}) {
+			t.Fatalf("after retry: attempts %d, writes %v", r.attempts, r.got())
 		}
 	})
 }
