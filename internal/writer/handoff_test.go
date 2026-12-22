@@ -142,3 +142,24 @@ func TestOwnershipLostDuringTick(t *testing.T) {
 		}
 	})
 }
+
+func TestRestartDuringInitialPatch(t *testing.T) {
+	gate := make(chan struct{})
+	r := &recorder{gate: gate}
+	w := newWriter(r)
+	w.InitialValue = func(context.Context, string, string) (any, error) { return 3.0, nil }
+	run(t, w)
+	if err := write(w, p, sink, 4.0); err != nil {
+		t.Fatal(err)
+	}
+	waitAttempts(t, r, 1)
+	w.Forget(p)
+	next := *p
+	next.Fingerprint = "next"
+	err := write(w, &next, sink, 3.0)
+	close(gate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, r, "4", "3")
+}

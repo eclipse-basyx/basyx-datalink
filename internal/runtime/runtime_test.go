@@ -992,3 +992,26 @@ func TestChangeDuringInitialRead(t *testing.T) {
 		})
 	}
 }
+
+func TestDirectPairsShareReadDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := writer.New(&pausedRepository{}, 50, quiet)
+		reads := 0
+		w.InitialValue = func(ctx context.Context, _, _ string) (any, error) {
+			reads++
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}
+		r := Runner{sinks: w, plan: plan.Plan{ID: "urn:aimc#0", Fingerprint: "fp", Sinks: []plan.Sink{
+			{ID: "x", Path: "x", ValueType: types.DataTypeDefXSDDouble},
+			{ID: "y", Path: "y", ValueType: types.DataTypeDefXSDDouble},
+		}}}
+		start := time.Now()
+		if err := r.evaluate(t.Context(), map[string]any{"x": 1.0, "y": 2.0}); err != nil {
+			t.Fatal(err)
+		}
+		if n, _ := w.Backlog(); n != 2 || reads != 1 || time.Since(start) != 2*time.Second {
+			t.Fatalf("pending %d, reads %d, elapsed %s", n, reads, time.Since(start))
+		}
+	})
+}

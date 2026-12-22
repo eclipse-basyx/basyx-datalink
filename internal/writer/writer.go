@@ -60,6 +60,7 @@ type Writer struct {
 	mu        sync.Mutex
 	active    *item // selected, including time waiting for a tick and the PATCH
 	activeKey key
+	inFlight  *item // a PATCH can outlive Forget
 	pending   map[key]*item
 	order     []key
 	live      map[key]bool
@@ -194,6 +195,16 @@ func (w *Writer) Write(ctx context.Context, p *plan.Plan, values map[string]any)
 	return nil
 }
 
+type initialDeadlineKey struct{}
+
+const initialTimeout = 2 * time.Second
+
+// WithInitialDeadline shares the initial read budget across direct pairs
+// written separately by one evaluation. It never limits the PATCH itself.
+func WithInitialDeadline(ctx context.Context) context.Context {
+	return context.WithValue(ctx, initialDeadlineKey{}, time.Now().Add(initialTimeout))
+}
+
 // initialize runs in the plan's single evaluator. Wait for the repository
 // outside the writer lock so unrelated mappings continue to drain. Share
 // one deadline across the first values of a multi-output evaluation.
@@ -203,8 +214,11 @@ func (w *Writer) initialize(ctx context.Context, p *plan.Plan, items []*item) {
 		k := key{p.Fingerprint, it.sink.ID}
 		w.mu.Lock()
 		live := w.live[k]
+		old := w.inFlight
 		w.mu.Unlock()
-		if live {
+		// An older plan may still change this target after the GET.
+		// Queue the new value behind its PATCH even if a read would match.
+		if live || old != nil && old.sink.Submodel == it.sink.Submodel && old.sink.Path == it.sink.Path {
 			continue
 		}
 		if ctx.Err() != nil || w.Owns != nil && !w.Owns(p.ID) {
@@ -212,8 +226,15 @@ func (w *Writer) initialize(ctx context.Context, p *plan.Plan, items []*item) {
 		}
 		if read == nil {
 			var cancel context.CancelFunc
-			read, cancel = context.WithTimeout(ctx, 2*time.Second)
+			deadline, ok := ctx.Value(initialDeadlineKey{}).(time.Time)
+			if !ok {
+				deadline = time.Now().Add(initialTimeout)
+			}
+			read, cancel = context.WithDeadline(ctx, deadline)
 			defer cancel()
+		}
+		if read.Err() != nil {
+			return
 		}
 		value, err := w.InitialValue(read, it.sink.Submodel, it.sink.Path)
 		if read.Err() != nil {
@@ -388,6 +409,9 @@ func (w *Writer) Run(ctx context.Context) {
 					w.order = append(w.order, k)
 				}
 			}
+			if active {
+				w.inFlight = it
+			}
 			w.mu.Unlock()
 			if active {
 				w.send(ctx, k, it)
@@ -488,6 +512,7 @@ func (w *Writer) send(ctx context.Context, k key, it *item) {
 
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	w.inFlight = nil
 	if err == nil {
 		// Also for a plan forgotten meanwhile: the value is in the AAS. Retain
 		// drops it if no running plan writes the element.
