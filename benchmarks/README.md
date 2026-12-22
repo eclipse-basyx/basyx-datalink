@@ -7,11 +7,38 @@ SPDX-License-Identifier: MIT
 
 ## Mapper comparison
 
-These measurements used [DataLink `7eb6d8b`](results/7eb6d8b/README.md)
-before merge, BaSyx Go 1.1.7 and PostgreSQL 18 on a shared Apple M4 Pro.
-Each mapper had two CPUs and 2 GiB in Docker Desktop. The [0.3.0 release
-baseline](results/0.3.0/README.md) used an earlier response cutoff procedure.
-Its results stay separate.
+The [one-minute trials](reliability/results/mappers/README.md) used
+`b61bde6` with the merged DataLink application. The [short sweeps](results/7eb6d8b/README.md)
+used `7eb6d8b` before merge. Both ran on a shared Apple M4 Pro with
+Docker Desktop, BaSyx Go 1.1.7 and PostgreSQL 18. Each mapper had two
+CPUs and 2 GiB. The [0.3.0 release baseline](results/0.3.0/README.md)
+used an earlier response cutoff procedure. Its results stay separate.
+
+### Ordered delivery and resource use
+
+Five valid one-minute trials per mapper sent 1,000 MQTT updates/s to
+one Property. The [README resource chart](../README.md#device-benchmarks)
+shows mean use over those trials. The table counts confirmations during
+each minute separately from the additional second of grace. Inversions
+count decreases in sequence number between adjacent first confirmations.
+
+| Mapper | During load | In grace | Missing | Inversions | Mean CPU % | Mean MiB | Peak MiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| DataLink ordered | 299,912 | 88 | 0 | 0 | 15.82 | 18.05 | 21.71 |
+| Node-RED PATCH | 299,995 | 5 | 0 | 5,862 | 31.44 | 274.98 | 284.45 |
+| AAS-Camel-DMP | 299,823 | 7 | 170 | 0 | 37.37 | 419.87 | 552.75 |
+
+The [DataLink writer](../internal/writer/writer.go) waits for the PATCH
+response before sending the next write. The [Node-RED flow](shared/flows.py)
+lets HTTP requests overlap. The observer saw up to 507 concurrent writes
+for Node-RED and one for DataLink and Camel. Node-RED had the lowest pooled
+p95 and p99. Its final GET matched every time despite the inversions.
+Response order alone cannot establish database commit order.
+
+The direct PATCH control in the short sweep skips MQTT and mapping.
+Its [driver](benchmark.py) uses up to 24 persistent connections. The
+[serial control](reliability/results/hot/README.md) waits for each response
+and missed the input timing limit in all three trials.
 
 ### Choose a delivery mode
 
@@ -29,11 +56,10 @@ and `tuned` identify those limits. The directory identifies the mode.
 [Latest and controls](results/7eb6d8b/latest/summary.md) and
 [ordered](results/7eb6d8b/queued/summary.md) include all trials.
 
-### One Property at 1,000 updates/s
+### Four seconds at 1,000 updates/s
 
-The [README resource chart](../README.md#device-benchmarks) compares the MQTT
-mappers that confirmed every value at this rate. Each row covers one
-valid four-second trial of 256 B messages. Confirmed includes the late
+Each row covers one valid four-second trial of 256 B messages.
+Confirmed includes the late
 responses in one second of grace. Writes/s excludes grace. CPU is a
 percentage of one logical core. Memory is the Docker working set of
 the mapper alone. Peak is the largest sample.
@@ -47,7 +73,7 @@ the mapper alone. Peak is the largest sample.
 
 The adaptive sweep stopped earlier for the 50/s configurations and the
 RWTH flow. Direct PATCH bypasses the mapper. The short trials count
-distinct values without checking order. See [one-minute ordered trials
+distinct values without checking order. See [earlier one-minute ordered trials
 and Camel controls](results/comparison.md#one-minute-of-ordered-delivery)
 for ordering, backlog, pooled p95 and p99. Five subsequent trials on
 `7eb6d8b` confirmed all 300,000 values in order by grace. Pooled p95

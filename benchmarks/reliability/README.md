@@ -123,7 +123,8 @@ only `TestFailover`.
 
 ## One Property at 1,000 updates per second
 
-See the [ordered and Camel trials](results/hot/README.md) and
+See the [three-mapper comparison](results/mappers/README.md),
+[earlier ordered and Camel trials](results/hot/README.md) and
 [latency profiles and candidate results](results/latency/README.md).
 Use a fresh stack for each run. To include Node-RED, run
 `benchmarks/reliability/run.sh hot nodered 10000`. This deploys the
@@ -131,7 +132,7 @@ same MQTT-to-PATCH flow as the short sweep. The limit argument applies
 only to DataLink. The runner checks two CPUs and 2 GiB for each mapper.
 The observer reports the peak number of simultaneous write handlers
 (`peak_in_flight`) from forwarding through response recording. This
-measures overlap at the proxy, not concurrency inside the database.
+measures overlap at the proxy. Database concurrency was not measured.
 Older results omit this field.
 
 These commands use the [merged Go
