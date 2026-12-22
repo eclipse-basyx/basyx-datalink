@@ -117,7 +117,8 @@ kind delete cluster --name dl-load
 
 On Docker Desktop set `DATALINK_TEST_HOST_IP` to the IPv4 address of
 `host.docker.internal` as resolved inside the kind node. By default
-the test uses the Docker network gateway. The routine CI job selects
+the test uses the Docker network gateway. See [measured handoffs and ordered trials](results/handoff/README.md).
+The routine CI job selects
 only `TestFailover`.
 
 ## One Property at 1,000 updates per second
