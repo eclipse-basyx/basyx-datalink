@@ -116,7 +116,8 @@ only `TestFailover`.
 
 ## One Property at 1,000 updates per second
 
-See the [ordered and Camel trials](results/hot/README.md).
+See the [ordered and Camel trials](results/hot/README.md) and
+[latency profiles and candidate results](results/latency/README.md).
 Use a fresh stack for each run. These commands use the [merged Go
 fixture](https://github.com/eclipse-basyx/basyx-datalink/tree/0c7509e9b6c396a5b7ff89d65ab33e7f60bfe1fd/benchmarks).
 The runner builds the mapper from the local checkout and verifies
@@ -176,7 +177,6 @@ The oldest age is the maximum sampled age across the runner and writer.
 Counter changes exclude warm-up. CPU is in cores and working set in
 bytes during the scheduled minute. Latency percentiles use nearest
 rank from dispatch to first matching success, including drain.
-
 
 For ordered DataLink each valid trial must also have p95 below 50 ms
 and p99 below 100 ms. The summary checks these after delivery and backlog.
