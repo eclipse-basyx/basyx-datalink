@@ -1522,7 +1522,10 @@ spreads the plans over them:
   seeds unchanged-value suppression without counting a PATCH. The reads
   for one evaluation share a two-second deadline. Missing, denied, failed
   or late reads fall back to normal delivery. Further evaluations need
-  no extra GET until the plan restarts. Device commands keep their own
+  no extra GET until the plan restarts. Sinks sharing a target within a
+  plan use normal delivery because either could invalidate the other's
+  read. With registries, suppression requires the same resolved endpoint.
+  Device commands keep their own
   initialization rules. There is no extra read in single-instance mode.
 * A resumed pod disregards its own expired lease even before the next
   sync. A read and a PATCH are separate requests. An obsolete repository

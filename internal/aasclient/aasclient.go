@@ -245,6 +245,14 @@ func (r *Registries) Patch(ctx context.Context, id, path string, element types.I
 	return submodel.PatchSubmodelElementByPathValueOnly(ctx, server, path, element)
 }
 
+// Endpoint gives the full currently known submodel endpoint, or an empty
+// string if unresolved. Two endpoints may have the same origin.
+func (r *Registries) Endpoint(id string) string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.endpoints[id].href
+}
+
 // Where gives the origin of the submodel's endpoint, or the submodel
 // registry's if it is not known yet.
 func (r *Registries) Where(id string) string {

@@ -34,7 +34,13 @@ import (
 // unlike the plan ID, no two runners share.
 type key struct{ plan, sink string }
 
+type targetValue struct {
+	lexical  string
+	endpoint string // resolved registry URL at the time of the request
+}
+
 type item struct {
+	targetValue
 	previous *item         // earlier attempt to the same target, checked before selection
 	accepted bool          // PATCH succeeded, even if its plan stopped meanwhile
 	done     chan struct{} // ordered runner waits through retries
@@ -42,12 +48,12 @@ type item struct {
 	delayed  bool
 	planID   string // for logs
 	sink     plan.Sink
-	lexical  string
 	span     trace.SpanContext // of the evaluation, the parent of the write's span
 }
 
 // Writer writes sink values. Run must be running for writes to happen.
 type Writer struct {
+	endpoint func(string) string // nil for a fixed repository
 	interval time.Duration
 	backoff  time.Duration // the first delay after a failure; doubles up to 30s
 	log      *slog.Logger
@@ -66,15 +72,15 @@ type Writer struct {
 	pending   map[key]*item
 	order     []key
 	live      map[key]bool
-	last      map[key]string    // last value observed, written or refused
-	written   map[key]written   // last value written, for the status
-	failures  map[key]int       // failed writes since the last success
-	held      map[key]time.Time // no write before this time, after a failure
-	failed    map[key]failure   // since the last success, for the status
-	refused   map[key]time.Time // when the server refused the last value
-	retry     time.Duration     // after which a refused value is sent again
-	recheck   time.Duration     // after which held-back values are checked again
-	waiting   bool              // a recheck is due
+	last      map[key]targetValue // last value observed, written or refused
+	written   map[key]written     // last value written, for the status
+	failures  map[key]int         // failed writes since the last success
+	held      map[key]time.Time   // no write before this time, after a failure
+	failed    map[key]failure     // since the last success, for the status
+	refused   map[key]time.Time   // when the server refused the last value
+	retry     time.Duration       // after which a refused value is sent again
+	recheck   time.Duration       // after which held-back values are checked again
+	waiting   bool                // a recheck is due
 	wake      chan struct{}
 	// elements are the last values written to each element, by submodel
 	// and path, for the loop check of plans that write to devices.
@@ -104,7 +110,7 @@ func New(aas aasclient.Submodels, maxPerSecond float64, log *slog.Logger) *Write
 		log:      log,
 		pending:  map[key]*item{},
 		live:     map[key]bool{},
-		last:     map[key]string{},
+		last:     map[key]targetValue{},
 		written:  map[key]written{},
 		failures: map[key]int{},
 		held:     map[key]time.Time{},
@@ -114,6 +120,9 @@ func New(aas aasclient.Submodels, maxPerSecond float64, log *slog.Logger) *Write
 		recheck:  time.Second,
 		wake:     make(chan struct{}, 1),
 		elements: map[string]elementWrite{},
+	}
+	if registry, ok := aas.(*aasclient.Registries); ok {
+		w.endpoint = registry.Endpoint
 	}
 	w.patch = func(ctx context.Context, sink plan.Sink, p types.IProperty) error {
 		return aas.Patch(ctx, sink.Submodel, sink.Path, p)
@@ -139,7 +148,12 @@ func (w *Writer) Write(ctx context.Context, p *plan.Plan, values map[string]any)
 			errs = append(errs, fmt.Errorf("sink %s: %w", sink.ID, err))
 			continue
 		}
-		items = append(items, &item{planID: p.ID, sink: sink, lexical: lexical, span: span})
+		it := &item{planID: p.ID, sink: sink, span: span}
+		it.lexical = lexical
+		if w.endpoint != nil {
+			it.endpoint = w.endpoint(sink.Submodel)
+		}
+		items = append(items, it)
 	}
 	if len(errs) > 0 {
 		return errors.Join(errs...)
@@ -160,7 +174,7 @@ func (w *Writer) Write(ctx context.Context, p *plan.Plan, values map[string]any)
 		// A refused value goes again after retry, in case the server's
 		// access rules or model changed meanwhile.
 		at, refused := w.refused[k]
-		if last, ok := w.last[k]; ok && !pending && last == it.lexical && !(refused && time.Since(at) >= w.retry) {
+		if last, ok := w.last[k]; ok && !pending && last == it.targetValue && w.current(it) && !(refused && time.Since(at) >= w.retry) {
 			unchanged.Add(ctx, 1)
 			continue
 		}
@@ -176,7 +190,7 @@ func (w *Writer) Write(ctx context.Context, p *plan.Plan, values map[string]any)
 		}
 		// A repeated poll may have arrived while its PATCH was pending
 		// or on the wire. Keep the dependency through latest replacements.
-		if w.active != nil && w.activeKey == k {
+		if w.active != nil && w.activeKey == k && !sharedTarget(p, it.sink) {
 			it.previous = w.active
 		} else if pending {
 			it.previous = prev.previous
@@ -204,6 +218,20 @@ func (w *Writer) Write(ctx context.Context, p *plan.Plan, values map[string]any)
 	return nil
 }
 
+func sharedTarget(p *plan.Plan, sink plan.Sink) bool {
+	for _, other := range p.Sinks {
+		if other.ID != sink.ID && other.Submodel == sink.Submodel && other.Path == sink.Path {
+			return true
+		}
+	}
+	return false
+}
+
+// A descriptor can move even while a request to its old URL is in flight.
+func (w *Writer) current(it *item) bool {
+	return w.endpoint == nil || it.endpoint != "" && it.endpoint == w.endpoint(it.sink.Submodel)
+}
+
 type initialDeadlineKey struct{}
 
 const initialTimeout = 2 * time.Second
@@ -227,7 +255,8 @@ func (w *Writer) initialize(ctx context.Context, p *plan.Plan, items []*item) {
 		w.mu.Unlock()
 		// An older plan may still change this target after the GET.
 		// Queue the new value behind its PATCH even if a read would match.
-		if live {
+		// Different sink IDs may change the same Property in this evaluation.
+		if live || sharedTarget(p, it.sink) {
 			continue
 		}
 		if old != nil && old.sink.Submodel == it.sink.Submodel && old.sink.Path == it.sink.Path {
@@ -258,10 +287,10 @@ func (w *Writer) initialize(ctx context.Context, p *plan.Plan, items []*item) {
 			continue
 		}
 		w.mu.Lock()
-		if !w.live[k] && read.Err() == nil && (w.Owns == nil || w.Owns(p.ID)) {
+		if !w.live[k] && w.current(it) && read.Err() == nil && (w.Owns == nil || w.Owns(p.ID)) {
 			// Suppress the unchanged value without recording a successful PATCH.
 			w.live[k] = true
-			w.last[k] = it.lexical
+			w.last[k] = it.targetValue
 		}
 		w.mu.Unlock()
 	}
@@ -423,6 +452,9 @@ func (w *Writer) Run(ctx context.Context) {
 				}
 			}
 			if active {
+				if w.endpoint != nil {
+					it.endpoint = w.endpoint(it.sink.Submodel)
+				}
 				w.inFlight = it
 			}
 			w.mu.Unlock()
@@ -446,11 +478,11 @@ func (w *Writer) next() (key, *item) {
 		it, ok := w.pending[k]
 		switch {
 		case !ok: // forgotten
-		case it.previous != nil && it.previous.accepted && it.previous.lexical == it.lexical && it.previous.sink.ValueType == it.sink.ValueType:
+		case it.previous != nil && it.previous.accepted && it.previous.targetValue == it.targetValue && it.previous.sink.ValueType == it.sink.ValueType && w.current(it):
 			// Only the single writer selects work, after the earlier
 			// attempt settled. A failed attempt can never suppress a retry.
 			delete(w.pending, k)
-			w.last[k] = it.lexical
+			w.last[k] = it.targetValue
 			unchanged.Add(context.Background(), 1)
 			if it.done != nil {
 				close(it.done)
@@ -550,7 +582,7 @@ func (w *Writer) send(ctx context.Context, k key, it *item) {
 		close(it.done)
 	}
 	if err == nil {
-		w.last[k] = it.lexical
+		w.last[k] = it.targetValue
 		w.written[k] = written{it.lexical, time.Now()}
 		delete(w.failures, k)
 		delete(w.held, k)
@@ -575,7 +607,7 @@ func (w *Writer) send(ctx context.Context, k key, it *item) {
 	if permanent(err) {
 		// Retrying the same value at once would fail again; a new value is
 		// tried, and the same one after retry.
-		w.last[k] = it.lexical
+		w.last[k] = it.targetValue
 		w.refused[k] = time.Now()
 		w.log.Warn("the AAS server refused a value", "plan", it.planID, "sink", it.sink.ID, "path", it.sink.Path, "error", err)
 		return

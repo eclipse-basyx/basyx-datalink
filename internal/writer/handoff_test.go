@@ -223,3 +223,48 @@ func TestRepeatedValueDuringPatch(t *testing.T) {
 		})
 	}
 }
+
+func TestSharedTargetKeepsBothChanges(t *testing.T) {
+	r := &recorder{}
+	w := newWriter(r)
+	w.InitialValue = func(context.Context, string, string) (any, error) { return 3.0, nil }
+	run(t, w)
+	next := *p
+	next.QueueCapacity = 1
+	second := sink
+	second.ID = "second"
+	next.Sinks = append(next.Sinks, sink, second)
+	if err := w.Write(t.Context(), &next, map[string]any{sink.ID: 4.0, second.ID: 3.0}); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, r, "4", "3")
+}
+
+func TestRestartAtDifferentEndpoint(t *testing.T) {
+	gate := make(chan struct{})
+	r := &recorder{gate: gate}
+	w := newWriter(r)
+	var moved atomic.Bool
+	w.endpoint = func(string) string {
+		if moved.Load() {
+			return "https://repo/b"
+		}
+		return "https://repo/a"
+	}
+	w.InitialValue = func(context.Context, string, string) (any, error) { return 3.0, nil }
+	run(t, w)
+	if err := write(w, p, sink, 4.0); err != nil {
+		t.Fatal(err)
+	}
+	waitAttempts(t, r, 1)
+	w.Forget(p)
+	moved.Store(true)
+	next := *p
+	next.Fingerprint = "next"
+	err := write(w, &next, sink, 4.0)
+	close(gate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, r, "4", "4")
+}
