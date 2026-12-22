@@ -168,19 +168,24 @@ effect on the next resync. AAS sources that drive device writes need events.
 
 ## Device benchmarks
 
-At **1,000 MQTT updates/s to one AAS Property**, all three mappers below
-confirmed all 4,000 values on BaSyx Go with PostgreSQL in a four-second
-burst plus one second of grace.
-Ordered DataLink used the least CPU and memory in this trial.
+At **1,000 MQTT updates/s to one AAS Property** on BaSyx Go with PostgreSQL,
+all three mappers confirmed 4,000/4,000 values by the end of one second of
+grace. During the four-second burst, ordered DataLink confirmed 999.75
+writes/s and the other two confirmed 1,000/s.
 
 ![Mean CPU and working set. Ordered DataLink 13.14% and 16.01 MiB, Node-RED PATCH 35.57% and 212.73 MiB, AAS-Camel-DMP 66.51% and 460.65 MiB.](docs/assets/readme/mapper-resources.svg)
 
-The development build (`7eb6d8b`) used a 4,096-slot queue and a 10,000/s
-write limit. By default, DataLink keeps the latest pending value and
-caps writes at 50/s per replica.
-In [five one-minute trials](benchmarks/results/comparison.md#ordered-trials-after-the-latency-and-handoff-changes),
-DataLink confirmed 300,000/300,000 values in order by grace. Two trials met
-both latency targets.
+**Peak throughput** counts distinct confirmations during the fastest
+four-second trial, even if some values went missing. **Latency** comes
+from a separate test at 10 updates/s. Both used 256 B messages.
+
+![Peak confirmed writes per second and p95 latency. Ordered DataLink 1,624 and 9.46 ms, Node-RED PATCH 1,985.50 and 10.77 ms, AAS-Camel-DMP 1,450.75 and 14.16 ms.](docs/assets/readme/mapper-speed.svg)
+
+DataLink `7eb6d8b` used a 4,096-slot queue and a 10,000/s write limit.
+The default keeps the latest pending value at up to 50 writes/s per replica.
+In [five one-minute trials at 1,000/s](benchmarks/results/comparison.md#ordered-trials-after-the-latency-and-handoff-changes),
+ordered DataLink confirmed all 300,000 values in order by grace. Two trials
+met both latency targets.
 
 [Compare latency, throughput, resources and scale](benchmarks/README.md#mapper-comparison)
 · [0.3.0 results](benchmarks/results/0.3.0/summary.md)

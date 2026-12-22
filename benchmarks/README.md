@@ -31,7 +31,7 @@ and `tuned` identify those limits. The directory identifies the mode.
 
 ### One Property at 1,000 updates/s
 
-The [README chart](../README.md#device-benchmarks) compares the MQTT
+The [README resource chart](../README.md#device-benchmarks) compares the MQTT
 mappers that confirmed every value at this rate. Each row covers one
 valid four-second trial of 256 B messages. Confirmed includes the late
 responses in one second of grace. Writes/s excludes grace. CPU is a
@@ -61,18 +61,28 @@ observations per payload. Separate four-second bursts used 256 B.
 **All** is the highest tested rate where every valid trial confirmed
 every value by grace. **First gap** is the lowest rate with a miss.
 **Flat** requires at least 99.9% delivery with no increase in pending
-count from midpoint to end. Rates are updates per second.
+count from midpoint to end. **Peak** is the highest four-second average
+of distinct confirmations before grace across valid inputs. Rates are
+updates per second.
 
-| Path | 256 B (ms) | 16 KiB (ms) | All | First gap | Flat |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| DataLink latest · 50/s | 4.90 / 9.55 | 6.34 / 11.31 | 50 | 56 | 50 |
-| DataLink latest · 10,000/s | 6.94 / 11.02 | 6.10 / 11.83 | 300 | 400 | 300 |
-| DataLink ordered · 50/s | 5.02 / 9.09 | 8.20 / 11.59 | 62 | 68 | 50 |
-| DataLink ordered · 10,000/s | 6.43 / 9.46 | 6.35 / 11.25 | 2,000 | 2,500 | 500 |
-| Node-RED PATCH | 5.67 / 10.77 | 8.54 / 13.73 | 2,000 | 2,500 | 1,000 |
-| AAS-Camel-DMP | 7.89 / 14.16 | 7.20 / 14.02 | 1,500 | 2,000 | 1,000 |
-| Node-RED RWTH | 39.39 / 325.45 | 39.60 / 346.55 | 400 | 450 | 400 |
-| Direct PATCH | 2.47 / 7.29 | 3.42 / 9.48 | 1,500 | — | 1,500 |
+| Path | 256 B (ms) | 16 KiB (ms) | All | First gap | Flat | Peak |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| DataLink latest · 50/s | 4.90 / 9.55 | 6.34 / 11.31 | 50 | 56 | 50 | 50.25 |
+| DataLink latest · 10,000/s | 6.94 / 11.02 | 6.10 / 11.83 | 300 | 400 | 300 | 1,346.75 |
+| DataLink ordered · 50/s | 5.02 / 9.09 | 8.20 / 11.59 | 62 | 68 | 50 | 50.25 |
+| DataLink ordered · 10,000/s | 6.43 / 9.46 | 6.35 / 11.25 | 2,000 | 2,500 | 500 | 1,624 |
+| Node-RED PATCH | 5.67 / 10.77 | 8.54 / 13.73 | 2,000 | 2,500 | 1,000 | 1,985.50 |
+| AAS-Camel-DMP | 7.89 / 14.16 | 7.20 / 14.02 | 1,500 | 2,000 | 1,000 | 1,450.75 |
+| Node-RED RWTH | 39.39 / 325.45 | 39.60 / 346.55 | 400 | 450 | 400 | 457 |
+| Direct PATCH | 2.47 / 7.29 | 3.42 / 9.48 | 1,500 | — | 1,500 | 1,500 |
+
+The [README speed chart](../README.md#device-benchmarks) uses the 256 B
+p95 and Peak columns. Ordered DataLink peaked at 2,500 inputs/s, with
+8,385 of 10,000 values confirmed by grace and a mismatched final GET.
+Node-RED PATCH peaked at 2,000 inputs/s and Camel at 1,500/s. Both
+confirmed every value by grace in their peak trials. On a repeat at
+2,000/s, Node-RED confirmed all 8,000 values but the final GET differed
+from the last input. A complete count alone cannot show ordering.
 
 At 2,000/s, ordered DataLink needed grace for 1,529 and 1,536 of 8,000
 values. At 1,000/s the pending count went from zero to one, enough to
