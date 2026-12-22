@@ -951,3 +951,44 @@ func TestSourceReplacementSeries(t *testing.T) {
 		t.Fatalf("got %d replacements", got)
 	}
 }
+
+func TestChangeDuringInitialRead(t *testing.T) {
+	for _, capacity := range []int{0, 2} {
+		synctest.Test(t, func(t *testing.T) {
+			repo := &pausedRepository{gate: make(chan struct{})}
+			close(repo.gate)
+			w := writer.New(repo, 50, quiet)
+			release := make(chan struct{})
+			reads := 0
+			w.InitialValue = func(context.Context, string, string) (any, error) {
+				reads++
+				<-release
+				return 1.0, nil
+			}
+			go w.Run(t.Context())
+			src := &fakeSources{}
+			s := NewSupervisor(src, w, quiet)
+			defer s.StopAll()
+			p := plan.Plan{ID: "urn:aimc#0", Fingerprint: "fp", QueueCapacity: capacity, Sources: []plan.Source{{ID: "x"}}, Sinks: []plan.Sink{{ID: "x", ValueType: types.DataTypeDefXSDDouble}}}
+			s.Apply(t.Context(), []plan.Plan{p})
+			synctest.Wait()
+			src.push(1.0)
+			synctest.Wait()
+			src.push(2.0)
+			synctest.Wait()
+			if reads != 1 || len(repo.attempts) > 0 {
+				t.Fatal("initial read did not block evaluation")
+			}
+			if capacity > 0 {
+				src.push(3.0) // incoming change overflows the two slots
+				synctest.Wait()
+			}
+			close(release)
+			time.Sleep(2 * time.Second)
+			synctest.Wait()
+			if reads != 1 || !slices.Equal(repo.attempts, []string{"2", "2"}) || s.Status()[0].Queued != 0 {
+				t.Fatalf("capacity %d, reads %d, attempts %v", capacity, reads, repo.attempts)
+			}
+		})
+	}
+}

@@ -53,6 +53,9 @@ type Writer struct {
 	// Owns tells whether this replica still owns a plan, by its ID; values
 	// of others are held back, even while their plans stop. All if nil.
 	Owns func(planID string) bool
+	// InitialValue, when set, reads the current Property on first use
+	// after a replica acquires a plan. Never used for device commands.
+	InitialValue func(context.Context, string, string) (types.JsonValue, error)
 
 	mu        sync.Mutex
 	active    *item // selected, including time waiting for a tick and the PATCH
@@ -60,7 +63,7 @@ type Writer struct {
 	pending   map[key]*item
 	order     []key
 	live      map[key]bool
-	last      map[key]string    // last lexical value written, or refused for good
+	last      map[key]string    // last value observed, written or refused
 	written   map[key]written   // last value written, for the status
 	failures  map[key]int       // failed writes since the last success
 	held      map[key]time.Time // no write before this time, after a failure
@@ -138,6 +141,9 @@ func (w *Writer) Write(ctx context.Context, p *plan.Plan, values map[string]any)
 	if len(errs) > 0 {
 		return errors.Join(errs...)
 	}
+	if w.InitialValue != nil {
+		w.initialize(ctx, p, items)
+	}
 	w.mu.Lock()
 	// Under the lock: a plan is cancelled before it is forgotten, so nothing
 	// it writes after Forget stays queued.
@@ -186,6 +192,45 @@ func (w *Writer) Write(ctx context.Context, p *plan.Plan, values map[string]any)
 		}
 	}
 	return nil
+}
+
+// initialize runs in the plan's single evaluator. Wait for the repository
+// outside the writer lock so unrelated mappings continue to drain. Share
+// one deadline across the first values of a multi-output evaluation.
+func (w *Writer) initialize(ctx context.Context, p *plan.Plan, items []*item) {
+	var read context.Context
+	for _, it := range items {
+		k := key{p.Fingerprint, it.sink.ID}
+		w.mu.Lock()
+		live := w.live[k]
+		w.mu.Unlock()
+		if live {
+			continue
+		}
+		if ctx.Err() != nil || w.Owns != nil && !w.Owns(p.ID) {
+			return
+		}
+		if read == nil {
+			var cancel context.CancelFunc
+			read, cancel = context.WithTimeout(ctx, 2*time.Second)
+			defer cancel()
+		}
+		value, err := w.InitialValue(read, it.sink.Submodel, it.sink.Path)
+		if read.Err() != nil {
+			return
+		}
+		// Unknown or different targets use the normal PATCH and retry path.
+		if err != nil || !matches(value, it.lexical, it.sink.ValueType) {
+			continue
+		}
+		w.mu.Lock()
+		if !w.live[k] && read.Err() == nil && (w.Owns == nil || w.Owns(p.ID)) {
+			// Suppress the unchanged value without recording a successful PATCH.
+			w.live[k] = true
+			w.last[k] = it.lexical
+		}
+		w.mu.Unlock()
+	}
 }
 
 // Backlog counts outstanding AAS values and gives the age of the oldest.
@@ -261,12 +306,16 @@ func (w *Writer) WroteTo(submodel, path string, value any) (planID string, ok bo
 	if !found {
 		return "", false
 	}
+	return e.planID, matches(value, e.lexical, e.valueType)
+}
+
+func matches(value any, want string, valueType types.DataTypeDefXSD) bool {
 	// AAS servers give some values as text, such as xs:decimal.
 	if s, ok := value.(string); ok {
-		return e.planID, s == e.lexical
+		return s == want
 	}
-	lexical, err := Lexical(value, e.valueType)
-	return e.planID, err == nil && lexical == e.lexical
+	lexical, err := Lexical(value, valueType)
+	return err == nil && lexical == want
 }
 
 // Failure gives the first sink of the plan whose last write failed, why,
@@ -330,6 +379,15 @@ func (w *Writer) Run(ctx context.Context) {
 			// Forget can withdraw a selected write while it waits for a tick.
 			w.mu.Lock()
 			active := w.active == it
+			// A suspended replica can resume here after its lease expired.
+			if active && w.Owns != nil && !w.Owns(it.planID) {
+				w.active = nil
+				active = false
+				if w.pending[k] == nil {
+					w.pending[k] = it
+					w.order = append(w.order, k)
+				}
+			}
 			w.mu.Unlock()
 			if active {
 				w.send(ctx, k, it)

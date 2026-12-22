@@ -1,0 +1,144 @@
+// SPDX-FileCopyrightText: 2026 the Eclipse BaSyx Authors
+// SPDX-License-Identifier: MIT
+
+package writer
+
+import (
+	"context"
+	"errors"
+	"sync/atomic"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/eclipse-aascw/aas-client3.2-golang/client"
+)
+
+func TestInitialValue(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		value any
+		err   error
+		match bool
+	}{
+		{"number", 1.0, nil, true},
+		{"lexical", "1", nil, true},
+		{"different", 2.0, nil, false},
+		{"empty", nil, nil, false},
+		{"unreadable", []any{1.0}, nil, false},
+		{"denied", 1.0, client.ErrForbidden, false},
+		{"missing", nil, client.ErrNotFound, false},
+		{"failed", 1.0, errors.New("unavailable"), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newWriter(nil)
+			reads := 0
+			w.InitialValue = func(_ context.Context, id, path string) (any, error) {
+				reads++
+				if id != sink.Submodel || path != sink.Path {
+					t.Fatalf("target %s %s", id, path)
+				}
+				return tc.value, tc.err
+			}
+			for range 4 {
+				if err := write(w, p, sink, 1.0); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if n, _ := w.Backlog(); reads != 1 || (n == 0) != tc.match {
+				t.Fatalf("reads %d, pending %d", reads, n)
+			}
+			if _, _, ok := w.Written(p, sink.ID); ok {
+				t.Fatal("read counted as PATCH")
+			}
+			if err := write(w, p, sink, 2.0); err != nil {
+				t.Fatal(err)
+			}
+			if n, _ := w.Backlog(); reads != 1 || n != 1 {
+				t.Fatalf("changed value: reads %d, pending %d", reads, n)
+			}
+			w.Forget(p)
+			if err := write(w, p, sink, 1.0); err != nil {
+				t.Fatal(err)
+			}
+			if reads != 2 {
+				t.Fatalf("read count on reacquisition %d", reads)
+			}
+		})
+	}
+}
+
+func TestInterruptedInitialization(t *testing.T) {
+	for _, why := range []string{"timeout", "moved", "stopped"} {
+		t.Run(why, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				w := newWriter(nil)
+				owned := true
+				w.Owns = func(string) bool { return owned }
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				w.InitialValue = func(read context.Context, _, _ string) (any, error) {
+					switch why {
+					case "timeout":
+						<-read.Done()
+					case "moved":
+						owned = false
+					case "stopped":
+						cancel()
+						w.Forget(p)
+					}
+					return 1.0, nil
+				}
+				one := *p
+				one.Sinks = append(one.Sinks, sink)
+				start := time.Now()
+				err := w.Write(ctx, &one, map[string]any{sink.ID: 1.0})
+				if why == "stopped" {
+					if n, _ := w.Backlog(); n != 0 || !errors.Is(err, context.Canceled) {
+						t.Fatalf("pending %d, err %v", n, err)
+					}
+					return
+				}
+				if n, _ := w.Backlog(); n != 1 || err != nil || time.Since(start) > 2*time.Second {
+					t.Fatalf("pending %d, err %v, duration %v", n, err, time.Since(start))
+				}
+				if why == "moved" {
+					if _, it := w.next(); it != nil {
+						t.Fatal("old owner took the write")
+					}
+					owned = true
+				}
+				if _, it := w.next(); it == nil {
+					t.Fatal("stale match suppressed the write")
+				}
+			})
+		})
+	}
+}
+
+func TestOwnershipLostDuringTick(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := &recorder{}
+		w := newWriter(r)
+		w.interval = time.Second
+		var lost atomic.Bool
+		w.Owns = func(string) bool { return !lost.Load() }
+		go w.Run(t.Context())
+		if err := write(w, p, sink, 1.0); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		lost.Store(true)
+		time.Sleep(time.Second)
+		synctest.Wait()
+		if n, _ := w.Backlog(); n != 1 || len(r.got()) != 0 {
+			t.Fatal(n, r.got())
+		}
+		lost.Store(false)
+		time.Sleep(2 * time.Second)
+		synctest.Wait()
+		if got := r.got(); len(got) != 1 || got[0] != "urn:sm=1" {
+			t.Fatal(got)
+		}
+	})
+}
