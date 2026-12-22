@@ -56,6 +56,9 @@ func TestInitialValue(t *testing.T) {
 			if _, _, ok := w.Written(p, sink.ID); ok {
 				t.Fatal("read counted as PATCH")
 			}
+			if id, ok := w.WroteTo(sink.Submodel, sink.Path, 1.0); ok {
+				t.Fatalf("initial value attributed to plan %q before any PATCH", id)
+			}
 			if err := write(w, p, sink, 2.0); err != nil {
 				t.Fatal(err)
 			}
