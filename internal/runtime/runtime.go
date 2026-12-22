@@ -800,6 +800,10 @@ func (r *Runner) evaluate(ctx context.Context, values map[string]any) error {
 		var errs []error
 		for _, sink := range r.plan.Sinks {
 			if v, ok := values[sink.ID]; ok {
+				if len(values) == 1 {
+					// Already a single pair. Write consumes it before returning.
+					return r.sinks.Write(ctx, &r.plan, values)
+				}
 				if err := r.sinks.Write(ctx, &r.plan, map[string]any{sink.ID: v}); err != nil {
 					errs = append(errs, err)
 				}
