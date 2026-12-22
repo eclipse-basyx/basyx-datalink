@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/eclipse-aascw/aas-client3.2-golang/client"
+
+	"github.com/eclipse-basyx/basyx-datalink/internal/aasclient"
 )
 
 func TestInitialValue(t *testing.T) {
@@ -267,4 +269,36 @@ func TestRestartAtDifferentEndpoint(t *testing.T) {
 		t.Fatal(err)
 	}
 	eventually(t, r, "4", "4")
+}
+
+func TestRefusalWithUnresolvedEndpoint(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := &recorder{fail: 1, failWith: aasclient.ErrNotRegistered}
+		w := newWriter(r)
+		var registered atomic.Bool
+		w.endpoint = func(string) string {
+			if registered.Load() {
+				return "https://repo/a"
+			}
+			return ""
+		}
+		go w.Run(t.Context())
+		ordered := *p
+		ordered.QueueCapacity = 1
+		send := func() {
+			if err := write(w, &ordered, sink, 7.0); err != nil {
+				t.Fatal(err)
+			}
+		}
+		send()
+		send()
+		if len(r.got()) != 0 {
+			t.Fatal("retried an unresolved target")
+		}
+		registered.Store(true)
+		send()
+		if got := r.got(); len(got) != 1 || got[0] != "urn:sm=7" {
+			t.Fatal(got)
+		}
+	})
 }

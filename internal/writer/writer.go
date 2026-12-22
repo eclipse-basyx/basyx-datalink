@@ -174,7 +174,8 @@ func (w *Writer) Write(ctx context.Context, p *plan.Plan, values map[string]any)
 		// A refused value goes again after retry, in case the server's
 		// access rules or model changed meanwhile.
 		at, refused := w.refused[k]
-		if last, ok := w.last[k]; ok && !pending && last == it.targetValue && w.current(it) && !(refused && time.Since(at) >= w.retry) {
+		if last, ok := w.last[k]; ok && !pending && last == it.targetValue &&
+			(refused && time.Since(at) < w.retry || !refused && w.current(it)) {
 			unchanged.Add(ctx, 1)
 			continue
 		}
