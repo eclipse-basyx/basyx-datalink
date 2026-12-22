@@ -15,6 +15,12 @@ import (
 // BenchmarkOrderedWrite isolates the serial handoff and completion cost
 // without HTTP, rate limiting or a recording trace provider.
 func BenchmarkOrderedWrite(b *testing.B) {
+	_, probe := tracer.Start(b.Context(), "probe")
+	recording := probe.IsRecording()
+	probe.End()
+	if recording {
+		b.Skip("tracing enabled by earlier tests, run with -run '^$'")
+	}
 	w := newWriter(nil)
 	w.patch = func(context.Context, plan.Sink, types.IProperty) error { return nil }
 	p := &plan.Plan{ID: "test", Fingerprint: "test", QueueCapacity: 4096, Sinks: []plan.Sink{{ID: "out", Path: "Output", Submodel: "urn:test", ValueType: types.DataTypeDefXSDString}}}

@@ -121,7 +121,7 @@ func New(aas aasclient.Submodels, maxPerSecond float64, log *slog.Logger) *Write
 // With ctx done, as for a stopping plan, it queues nothing.
 func (w *Writer) Write(ctx context.Context, p *plan.Plan, values map[string]any) error {
 	span := trace.SpanContextFromContext(ctx)
-	items := make([]*item, 0, len(p.Sinks))
+	items := make([]*item, 0, min(len(values), len(p.Sinks)))
 	var errs []error
 	for _, sink := range p.Sinks {
 		value, ok := values[sink.ID]
