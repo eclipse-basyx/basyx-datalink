@@ -443,9 +443,14 @@ func TestSubscribeIsRetried(t *testing.T) {
 }
 
 type pausedRepository struct {
+	value func(context.Context, string, string) (any, error)
 	aasclient.Submodels
 	gate     chan struct{}
 	attempts []string
+}
+
+func (a *pausedRepository) Value(ctx context.Context, id, path string) (any, error) {
+	return a.value(ctx, id, path)
 }
 
 func (a *pausedRepository) Patch(ctx context.Context, _, _ string, e types.ISubmodelElement) error {
@@ -960,7 +965,8 @@ func TestChangeDuringInitialRead(t *testing.T) {
 			w := writer.New(repo, 50, quiet)
 			release := make(chan struct{})
 			reads := 0
-			w.InitialValue = func(context.Context, string, string) (any, error) {
+			w.CheckInitial = true
+			repo.value = func(context.Context, string, string) (any, error) {
 				reads++
 				<-release
 				return 1.0, nil
@@ -995,9 +1001,11 @@ func TestChangeDuringInitialRead(t *testing.T) {
 
 func TestDirectPairsShareReadDeadline(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		w := writer.New(&pausedRepository{}, 50, quiet)
+		repo := &pausedRepository{}
+		w := writer.New(repo, 50, quiet)
 		reads := 0
-		w.InitialValue = func(ctx context.Context, _, _ string) (any, error) {
+		w.CheckInitial = true
+		repo.value = func(ctx context.Context, _, _ string) (any, error) {
 			reads++
 			<-ctx.Done()
 			return nil, ctx.Err()

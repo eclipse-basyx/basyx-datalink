@@ -57,13 +57,14 @@ type Writer struct {
 	interval time.Duration
 	backoff  time.Duration // the first delay after a failure; doubles up to 30s
 	log      *slog.Logger
-	patch    func(ctx context.Context, sink plan.Sink, p types.IProperty) error
+	patch    func(ctx context.Context, sink plan.Sink, p types.IProperty) (string, error)
 	// Owns tells whether this replica still owns a plan, by its ID; values
 	// of others are held back, even while their plans stop. All if nil.
 	Owns func(planID string) bool
-	// InitialValue, when set, reads the current Property on first use
+	// CheckInitial, when set, reads the current Property on first use
 	// after a replica acquires a plan. Never used for device commands.
-	InitialValue func(context.Context, string, string) (types.JsonValue, error)
+	CheckInitial bool
+	initialValue func(context.Context, string, string) (types.JsonValue, string, error)
 
 	mu        sync.Mutex
 	active    *item // selected, including time waiting for a tick and the PATCH
@@ -123,9 +124,18 @@ func New(aas aasclient.Submodels, maxPerSecond float64, log *slog.Logger) *Write
 	}
 	if registry, ok := aas.(*aasclient.Registries); ok {
 		w.endpoint = registry.Endpoint
-	}
-	w.patch = func(ctx context.Context, sink plan.Sink, p types.IProperty) error {
-		return aas.Patch(ctx, sink.Submodel, sink.Path, p)
+		w.initialValue = registry.ValueAt
+		w.patch = func(ctx context.Context, sink plan.Sink, p types.IProperty) (string, error) {
+			return registry.PatchAt(ctx, sink.Submodel, sink.Path, p)
+		}
+	} else {
+		w.initialValue = func(ctx context.Context, id, path string) (types.JsonValue, string, error) {
+			v, err := aas.Value(ctx, id, path)
+			return v, "", err
+		}
+		w.patch = func(ctx context.Context, sink plan.Sink, p types.IProperty) (string, error) {
+			return "", aas.Patch(ctx, sink.Submodel, sink.Path, p)
+		}
 	}
 	return w
 }
@@ -158,7 +168,7 @@ func (w *Writer) Write(ctx context.Context, p *plan.Plan, values map[string]any)
 	if len(errs) > 0 {
 		return errors.Join(errs...)
 	}
-	if w.InitialValue != nil {
+	if w.CheckInitial {
 		w.initialize(ctx, p, items)
 	}
 	w.mu.Lock()
@@ -279,7 +289,8 @@ func (w *Writer) initialize(ctx context.Context, p *plan.Plan, items []*item) {
 		if read.Err() != nil {
 			return
 		}
-		value, err := w.InitialValue(read, it.sink.Submodel, it.sink.Path)
+		value, endpoint, err := w.initialValue(read, it.sink.Submodel, it.sink.Path)
+		it.endpoint = endpoint
 		if read.Err() != nil {
 			return
 		}
@@ -453,9 +464,6 @@ func (w *Writer) Run(ctx context.Context) {
 				}
 			}
 			if active {
-				if w.endpoint != nil {
-					it.endpoint = w.endpoint(it.sink.Submodel)
-				}
 				w.inFlight = it
 			}
 			w.mu.Unlock()
@@ -479,11 +487,11 @@ func (w *Writer) next() (key, *item) {
 		it, ok := w.pending[k]
 		switch {
 		case !ok: // forgotten
-		case it.previous != nil && it.previous.accepted && it.previous.targetValue == it.targetValue && it.previous.sink.ValueType == it.sink.ValueType && w.current(it):
+		case it.previous != nil && it.previous.accepted && it.previous.lexical == it.lexical && it.previous.sink.ValueType == it.sink.ValueType && w.current(it.previous):
 			// Only the single writer selects work, after the earlier
 			// attempt settled. A failed attempt can never suppress a retry.
 			delete(w.pending, k)
-			w.last[k] = it.targetValue
+			w.last[k] = it.previous.targetValue
 			unchanged.Add(context.Background(), 1)
 			if it.done != nil {
 				close(it.done)
@@ -553,7 +561,7 @@ func (w *Writer) send(ctx context.Context, k key, it *item) {
 	p.SetIDShort(&idShort)
 	p.SetValue(&lexical)
 	callCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	err := w.patch(callCtx, it.sink, p)
+	endpoint, err := w.patch(callCtx, it.sink, p)
 	cancel()
 	switch {
 	case err == nil:
@@ -569,6 +577,7 @@ func (w *Writer) send(ctx context.Context, k key, it *item) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.inFlight = nil
+	it.endpoint = endpoint
 	if err == nil {
 		it.accepted = true
 		// Also for a plan forgotten meanwhile: the value is in the AAS. Retain

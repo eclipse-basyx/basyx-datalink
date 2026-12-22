@@ -12,8 +12,10 @@ import (
 	"time"
 
 	"github.com/eclipse-aascw/aas-client3.2-golang/client"
+	"github.com/eclipse-aascw/aas-core3.2-golang/types"
 
 	"github.com/eclipse-basyx/basyx-datalink/internal/aasclient"
+	"github.com/eclipse-basyx/basyx-datalink/internal/plan"
 )
 
 func TestInitialValue(t *testing.T) {
@@ -35,12 +37,13 @@ func TestInitialValue(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			w := newWriter(nil)
 			reads := 0
-			w.InitialValue = func(_ context.Context, id, path string) (any, error) {
+			w.CheckInitial = true
+			w.initialValue = func(_ context.Context, id, path string) (any, string, error) {
 				reads++
 				if id != sink.Submodel || path != sink.Path {
 					t.Fatalf("target %s %s", id, path)
 				}
-				return tc.value, tc.err
+				return tc.value, "", tc.err
 			}
 			for range 4 {
 				if err := write(w, p, sink, 1.0); err != nil {
@@ -79,7 +82,8 @@ func TestInterruptedInitialization(t *testing.T) {
 				w.Owns = func(string) bool { return owned }
 				ctx, cancel := context.WithCancel(t.Context())
 				defer cancel()
-				w.InitialValue = func(read context.Context, _, _ string) (any, error) {
+				w.CheckInitial = true
+				w.initialValue = func(read context.Context, _, _ string) (any, string, error) {
 					switch why {
 					case "timeout":
 						<-read.Done()
@@ -89,7 +93,7 @@ func TestInterruptedInitialization(t *testing.T) {
 						cancel()
 						w.Forget(p)
 					}
-					return 1.0, nil
+					return 1.0, "", nil
 				}
 				one := *p
 				one.Sinks = append(one.Sinks, sink)
@@ -149,7 +153,8 @@ func TestRestartDuringInitialPatch(t *testing.T) {
 	gate := make(chan struct{})
 	r := &recorder{gate: gate}
 	w := newWriter(r)
-	w.InitialValue = func(context.Context, string, string) (any, error) { return 3.0, nil }
+	w.CheckInitial = true
+	w.initialValue = func(context.Context, string, string) (any, string, error) { return 3.0, "", nil }
 	run(t, w)
 	if err := write(w, p, sink, 4.0); err != nil {
 		t.Fatal(err)
@@ -186,7 +191,8 @@ func TestRepeatedValueDuringPatch(t *testing.T) {
 					r.failWith = errors.New("temporary")
 				}
 				w := newWriter(r)
-				w.InitialValue = func(context.Context, string, string) (any, error) { return 3.0, nil }
+				w.CheckInitial = true
+				w.initialValue = func(context.Context, string, string) (any, string, error) { return 3.0, "", nil }
 				go w.Run(t.Context())
 				if err := write(w, p, sink, 4.0); err != nil {
 					t.Fatal(err)
@@ -229,7 +235,8 @@ func TestRepeatedValueDuringPatch(t *testing.T) {
 func TestSharedTargetKeepsBothChanges(t *testing.T) {
 	r := &recorder{}
 	w := newWriter(r)
-	w.InitialValue = func(context.Context, string, string) (any, error) { return 3.0, nil }
+	w.CheckInitial = true
+	w.initialValue = func(context.Context, string, string) (any, string, error) { return 3.0, "", nil }
 	run(t, w)
 	next := *p
 	next.QueueCapacity = 1
@@ -253,7 +260,8 @@ func TestRestartAtDifferentEndpoint(t *testing.T) {
 		}
 		return "https://repo/a"
 	}
-	w.InitialValue = func(context.Context, string, string) (any, error) { return 3.0, nil }
+	w.CheckInitial = true
+	w.initialValue = func(context.Context, string, string) (any, string, error) { return 3.0, w.endpoint(sink.Submodel), nil }
 	run(t, w)
 	if err := write(w, p, sink, 4.0); err != nil {
 		t.Fatal(err)
@@ -301,4 +309,45 @@ func TestRefusalWithUnresolvedEndpoint(t *testing.T) {
 			t.Fatal(got)
 		}
 	})
+}
+
+func TestEndpointResolvedDuringRequest(t *testing.T) {
+	for _, method := range []string{"GET", "PATCH"} {
+		t.Run(method, func(t *testing.T) {
+			r := &recorder{}
+			w := newWriter(r)
+			var registered atomic.Bool
+			const url = "https://repo/a"
+			w.endpoint = func(string) string {
+				if registered.Load() {
+					return url
+				}
+				return ""
+			}
+			w.CheckInitial = method == "GET"
+			w.initialValue = func(context.Context, string, string) (any, string, error) {
+				registered.Store(true)
+				return 7.0, url, nil
+			}
+			w.patch = func(ctx context.Context, s plan.Sink, prop types.IProperty) (string, error) {
+				registered.Store(true)
+				return url, r.patch(ctx, s, prop)
+			}
+			run(t, w)
+			ordered := *p
+			ordered.QueueCapacity = 1
+			for range 2 {
+				if err := write(w, &ordered, sink, 7.0); err != nil {
+					t.Fatal(err)
+				}
+			}
+			want := 1
+			if method == "GET" {
+				want = 0
+			}
+			if n := len(r.got()); n != want {
+				t.Fatalf("PATCH count %d want %d", n, want)
+			}
+		})
+	}
 }
