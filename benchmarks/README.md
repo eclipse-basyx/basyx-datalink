@@ -5,12 +5,97 @@ SPDX-License-Identifier: MIT
 
 # Writing device values to BaSyx Go
 
-How long does a reading take to reach a Property? How many distinct
-values survive a burst? How much CPU and memory does the mapper use?
-The [measured results](results/0.3.0/summary.md) cover one local Docker host.
-All paths write to BaSyx Go 1.1.7 with PostgreSQL 18.
+## Mapper comparison
+
+These measurements used [DataLink `7eb6d8b`](results/7eb6d8b/README.md)
+before merge, BaSyx Go 1.1.7 and PostgreSQL 18 on a shared Apple M4 Pro.
+Each mapper had two CPUs and 2 GiB in Docker Desktop. The [0.3.0 release
+baseline](results/0.3.0/README.md) used an earlier response cutoff procedure.
+Its results stay separate.
+
+### Choose a delivery mode
+
+- **Latest** keeps the newest pending value per sink. The default cap is
+  50 AAS writes/s across all servers per replica. Raising the cap alone
+  still allows intermediate values to be replaced.
+- **Ordered** queues updates for selected mappings. The [one-Property
+  configuration](results/7eb6d8b/queued/datalink-mqtt-1.yaml) used 4,096
+  slots including active work. Multiple mappings used eight slots each.
+  A full queue drops the incoming update. See [queue keys, retries and
+  overflow](../docs/design.md#ordered-delivery-to-aas-properties).
+
+Both modes ran at 50 and 10,000 writes/s. In the raw files `datalink`
+and `tuned` identify those limits. The directory identifies the mode.
+[Latest and controls](results/7eb6d8b/latest/summary.md) and
+[ordered](results/7eb6d8b/queued/summary.md) include all trials.
+
+### One Property at 1,000 updates/s
+
+The [README chart](../README.md#device-benchmarks) compares the MQTT
+mappers that confirmed every value at this rate. Each row covers one
+valid four-second trial of 256 B messages. Confirmed includes the late
+responses in one second of grace. Writes/s excludes grace. CPU is a
+percentage of one logical core. Memory is the Docker working set of
+the mapper alone. Peak is the largest sample.
+
+| Mapper | Confirmed | Late | Writes/s | Mean CPU % | p95 CPU % | Mean MiB | Peak MiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| DataLink ordered · 10,000/s | 4,000/4,000 | 1 | 999.75 | 13.14 | 15.14 | 16.01 | 16.71 |
+| DataLink latest · 10,000/s | 3,924/4,000 | 0 | 981.00 | 14.11 | 18.90 | 13.53 | 14.09 |
+| Node-RED PATCH | 4,000/4,000 | 0 | 1,000 | 35.57 | 93.12 | 212.73 | 221.72 |
+| AAS-Camel-DMP | 4,000/4,000 | 0 | 1,000 | 66.51 | 106.34 | 460.65 | 471.25 |
+
+The adaptive sweep stopped earlier for the 50/s configurations and the
+RWTH flow. Direct PATCH bypasses the mapper. The short trials count
+distinct values without checking order. See [one-minute ordered trials
+and Camel controls](results/comparison.md#one-minute-of-ordered-delivery)
+for ordering, backlog, pooled p95 and p99. Five subsequent trials on
+`7eb6d8b` confirmed all 300,000 values in order by grace. Pooled p95
+was 90.63 ms and p99 was 211.41 ms. Two of five trials met both
+per-trial goals of p95 below 50 ms and p99 below 100 ms.
+
+### Latency and burst rates
+
+Latency is median / p95 in milliseconds at ten updates/s, with 90
+observations per payload. Separate four-second bursts used 256 B.
+**All** is the highest tested rate where every valid trial confirmed
+every value by grace. **First gap** is the lowest rate with a miss.
+**Flat** requires at least 99.9% delivery with no increase in pending
+count from midpoint to end. Rates are updates per second.
+
+| Path | 256 B (ms) | 16 KiB (ms) | All | First gap | Flat |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| DataLink latest · 50/s | 4.90 / 9.55 | 6.34 / 11.31 | 50 | 56 | 50 |
+| DataLink latest · 10,000/s | 6.94 / 11.02 | 6.10 / 11.83 | 300 | 400 | 300 |
+| DataLink ordered · 50/s | 5.02 / 9.09 | 8.20 / 11.59 | 62 | 68 | 50 |
+| DataLink ordered · 10,000/s | 6.43 / 9.46 | 6.35 / 11.25 | 2,000 | 2,500 | 500 |
+| Node-RED PATCH | 5.67 / 10.77 | 8.54 / 13.73 | 2,000 | 2,500 | 1,000 |
+| AAS-Camel-DMP | 7.89 / 14.16 | 7.20 / 14.02 | 1,500 | 2,000 | 1,000 |
+| Node-RED RWTH | 39.39 / 325.45 | 39.60 / 346.55 | 400 | 450 | 400 |
+| Direct PATCH | 2.47 / 7.29 | 3.42 / 9.48 | 1,500 | — | 1,500 |
+
+At 2,000/s, ordered DataLink needed grace for 1,529 and 1,536 of 8,000
+values. At 1,000/s the pending count went from zero to one, enough to
+miss the flat criterion. Direct PATCH had no gap in valid trials and
+four trials with invalid input. These bursts cannot establish sustained
+capacity.
+
+### 1,000 Properties at one update/s each
+
+Across two valid four-second trials, DataLink at 10,000/s confirmed
+8,000/8,000 values in both modes. Node-RED PATCH confirmed 1,520/4,000
+and 4,000/4,000. Camel did not pass the startup check at this scale.
+The RWTH flow ran only at one mapping. See [mapping counts and idle
+memory](results/comparison.md#mapping-scale), [simulated device
+latencies](results/comparison.md#simulated-devices) and [hour-long
+runs, outages and replica handoffs](results/comparison.md#sustained-load-and-recovery).
 
 ## Repeat the run
+
+The commands below use the pinned 0.3.0 image. To measure a development
+build, follow the [comparison procedure](results/fixture/README.md).
+Use the [reliability suite](reliability/README.md) for sustained delivery
+and recovery.
 
 Use Git, a POSIX shell, Python 3.9 or later and a local Linux Docker
 Engine with Compose. The host samples Docker API v1.45 through the Unix
@@ -39,7 +124,7 @@ Use `python3 report.py PATH` to rebuild the tables from either directory.
 | Label | Input and writer |
 | --- | --- |
 | patch | The driver sends the extracted value directly to the repository over up to 24 persistent HTTP connections. |
-| datalink | DataLink 0.3.0 with the default limit of 50 AAS writes/s per server. |
+| datalink | DataLink 0.3.0 with the default limit of 50 AAS writes/s per replica. |
 | tuned | The same DataLink image with `aas.writes.maxPerSecond` set to 10,000. |
 | camel | [AAS-Camel-DMP](https://github.com/AAU-AASPIRE/aas-camel-dmp/tree/67d26f89aecb49f4680a5a35fadd1af8502724a7) with a specified AIMC and polling for model changes. |
 | nodered | Node-RED 5.0.8 with [explicit flows](shared/flows.py), one input per mapping and a shared HTTP PATCH node. |
@@ -124,7 +209,7 @@ Node-RED paths the driver also waits for a response for every input.
 It aborts on a drain timeout or a value from a previous MQTT trial.
 These additional
 successes stay separate. A missing value is one we could not confirm
-within this observation period. DataLink keeps one pending value per
+within this observation period. By default, DataLink keeps one pending value per
 sink and can replace it before sending. A higher write limit still
 allows this coalescing. See [the writer design](../docs/design.md).
 
