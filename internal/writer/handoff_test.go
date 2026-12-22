@@ -163,3 +163,63 @@ func TestRestartDuringInitialPatch(t *testing.T) {
 	}
 	eventually(t, r, "4", "3")
 }
+
+func TestRepeatedValueDuringPatch(t *testing.T) {
+	for _, tc := range []struct {
+		name                   string
+		restart, ordered, fail bool
+	}{
+		{name: "poll"},
+		{name: "restart", restart: true},
+		{name: "ordered restart", restart: true, ordered: true},
+		{name: "retry after restart", restart: true, fail: true},
+		{name: "retry after poll", fail: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				gate := make(chan struct{})
+				r := &recorder{gate: gate}
+				if tc.fail {
+					r.fail = 1
+					r.failWith = errors.New("temporary")
+				}
+				w := newWriter(r)
+				w.InitialValue = func(context.Context, string, string) (any, error) { return 3.0, nil }
+				go w.Run(t.Context())
+				if err := write(w, p, sink, 4.0); err != nil {
+					t.Fatal(err)
+				}
+				time.Sleep(time.Second)
+				synctest.Wait()
+				next := *p
+				if tc.restart {
+					w.Forget(p)
+					next.Fingerprint = "next"
+				}
+				if tc.ordered {
+					next.QueueCapacity = 1
+				}
+				done := make(chan error, 1)
+				go func() { done <- write(w, &next, sink, 4.0) }()
+				synctest.Wait()
+				close(gate)
+				time.Sleep(time.Second)
+				synctest.Wait()
+				select {
+				case err := <-done:
+					if err != nil {
+						t.Fatal(err)
+					}
+				default:
+					t.Fatal("evaluation blocked")
+				}
+				if got := r.got(); len(got) != 1 || got[0] != "urn:sm=4" {
+					t.Fatal(got)
+				}
+				if n, _ := w.Backlog(); n != 0 {
+					t.Fatal(n)
+				}
+			})
+		})
+	}
+}

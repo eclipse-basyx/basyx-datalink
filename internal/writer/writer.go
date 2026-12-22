@@ -35,13 +35,15 @@ import (
 type key struct{ plan, sink string }
 
 type item struct {
-	done    chan struct{} // ordered runner waits through retries
-	queued  time.Time
-	delayed bool
-	planID  string // for logs
-	sink    plan.Sink
-	lexical string
-	span    trace.SpanContext // of the evaluation, the parent of the write's span
+	previous *item         // earlier attempt to the same target, checked before selection
+	accepted bool          // PATCH succeeded, even if its plan stopped meanwhile
+	done     chan struct{} // ordered runner waits through retries
+	queued   time.Time
+	delayed  bool
+	planID   string // for logs
+	sink     plan.Sink
+	lexical  string
+	span     trace.SpanContext // of the evaluation, the parent of the write's span
 }
 
 // Writer writes sink values. Run must be running for writes to happen.
@@ -172,6 +174,13 @@ func (w *Writer) Write(ctx context.Context, p *plan.Plan, values map[string]any)
 		default:
 			replaced.Add(ctx, 1)
 		}
+		// A repeated poll may have arrived while its PATCH was pending
+		// or on the wire. Keep the dependency through latest replacements.
+		if w.active != nil && w.activeKey == k {
+			it.previous = w.active
+		} else if pending {
+			it.previous = prev.previous
+		}
 		if p.QueueCapacity > 0 {
 			it.done = make(chan struct{})
 		}
@@ -218,7 +227,11 @@ func (w *Writer) initialize(ctx context.Context, p *plan.Plan, items []*item) {
 		w.mu.Unlock()
 		// An older plan may still change this target after the GET.
 		// Queue the new value behind its PATCH even if a read would match.
-		if live || old != nil && old.sink.Submodel == it.sink.Submodel && old.sink.Path == it.sink.Path {
+		if live {
+			continue
+		}
+		if old != nil && old.sink.Submodel == it.sink.Submodel && old.sink.Path == it.sink.Path {
+			it.previous = old
 			continue
 		}
 		if ctx.Err() != nil || w.Owns != nil && !w.Owns(p.ID) {
@@ -433,6 +446,15 @@ func (w *Writer) next() (key, *item) {
 		it, ok := w.pending[k]
 		switch {
 		case !ok: // forgotten
+		case it.previous != nil && it.previous.accepted && it.previous.lexical == it.lexical && it.previous.sink.ValueType == it.sink.ValueType:
+			// Only the single writer selects work, after the earlier
+			// attempt settled. A failed attempt can never suppress a retry.
+			delete(w.pending, k)
+			w.last[k] = it.lexical
+			unchanged.Add(context.Background(), 1)
+			if it.done != nil {
+				close(it.done)
+			}
 		case next == nil && !now.Before(w.held[k]) && w.Owns != nil && !w.Owns(it.planID):
 			// Another replica owns it now. Kept in case it comes back
 			// before the plan stops, which forgets it.
@@ -440,6 +462,7 @@ func (w *Writer) next() (key, *item) {
 			kept = append(kept, k)
 		case next == nil && !now.Before(w.held[k]):
 			found, next = k, it
+			it.previous = nil
 			w.activeKey, w.active = k, it
 			delete(w.pending, k)
 			// Until the write returns, the AAS may hold either value, so
@@ -514,6 +537,7 @@ func (w *Writer) send(ctx context.Context, k key, it *item) {
 	defer w.mu.Unlock()
 	w.inFlight = nil
 	if err == nil {
+		it.accepted = true
 		// Also for a plan forgotten meanwhile: the value is in the AAS. Retain
 		// drops it if no running plan writes the element.
 		w.elements[it.sink.Submodel+"\x00"+it.sink.Path] = elementWrite{it.planID, it.lexical, it.sink.ValueType}
