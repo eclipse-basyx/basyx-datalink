@@ -586,7 +586,7 @@ func (r *Runner) run(ctx context.Context) {
 		start := time.Now()
 		if len(fresh) > 0 {
 			var evalCtx context.Context
-			evalCtx, span = tracer.Start(ctx, "evaluate", trace.WithAttributes(attribute.String("datalink.plan", r.plan.ID)))
+			evalCtx, span = tracer.Start(ctx, "evaluate")
 			r.readEvents(span, reads)
 			clear(reads)
 			switch {
@@ -637,7 +637,9 @@ func (r *Runner) run(ctx context.Context) {
 		}
 		if len(fresh) > 0 {
 			evaluations.Record(ctx, took, outcome)
-			span.SetAttributes(attribute.String("datalink.result", result))
+			if span.IsRecording() {
+				span.SetAttributes(attribute.String("datalink.plan", r.plan.ID), attribute.String("datalink.result", result))
+			}
 			span.End()
 		}
 		if r.plan.QueueCapacity > 0 {
