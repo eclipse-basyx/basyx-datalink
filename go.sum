@@ -108,8 +108,8 @@ github.com/opencontainers/go-digest v1.0.0 h1:apOUWs51W5PlhuyGyz9FCeeBIOUDA/6nW8
 github.com/opencontainers/go-digest v1.0.0/go.mod h1:0JzlMkj0TRzQZfJkVvzbP0HBR3IKzErnv2BNG4W4MAM=
 github.com/opencontainers/image-spec v1.1.1 h1:y0fUlFfIZhPF1W537XOLg0/fcx6zcHCJwooC2xJA040=
 github.com/opencontainers/image-spec v1.1.1/go.mod h1:qpqAh3Dmcf36wStyyWU+kCeDgrGnAve2nCC8+7h8Q0M=
-github.com/otfabric/go-bacnet v0.25.0 h1:FgC6yJB4G7s+Mf5v9CQ2fsvqCjUqIq98LJI73tndntc=
-github.com/otfabric/go-bacnet v0.25.0/go.mod h1:0Kd5QJ0o7uo+hpOGzeYyXL+1LPK3RKQETI3cjGR3Nts=
+github.com/otfabric/go-bacnet v0.27.0 h1:jxhdm8r9+yHAc8oTpuGoiiC23U702Xt8CHOPnOnbOwM=
+github.com/otfabric/go-bacnet v0.27.0/go.mod h1:0Kd5QJ0o7uo+hpOGzeYyXL+1LPK3RKQETI3cjGR3Nts=
 github.com/otfabric/go-cotp v1.4.4 h1:vHTtdIME5vN66fllhWno25DiSLOLnHXxa4Q13DiioVA=
 github.com/otfabric/go-cotp v1.4.4/go.mod h1:i5HSjrovB4iUUYbsLag6H18vaJOdVu3YD9Z6E7FO/I0=
 github.com/otfabric/go-ethernetip v0.20.4 h1:R/eTOa0302BEJcwb0Ve+gch0Cau2BNVexqiyj/iLX0g=
