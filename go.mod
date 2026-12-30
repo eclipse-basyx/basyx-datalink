@@ -17,7 +17,7 @@ require (
 	github.com/otfabric/go-s7comm v0.27.0
 	github.com/prometheus/client_golang v1.25.0
 	github.com/testcontainers/testcontainers-go v0.45.0
-	github.com/twmb/franz-go v1.22.4
+	github.com/twmb/franz-go v1.22.5
 	github.com/twmb/franz-go/pkg/kmsg v1.15.3
 	github.com/yuin/gopher-lua v1.1.2
 	go.opentelemetry.io/otel v1.48.0
